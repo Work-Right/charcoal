@@ -360,6 +360,12 @@ def comment_body(c: Comment) -> dict:
     return _doc([head] + md_to_adf(c.content))
 
 
+def jql_quote(value: str) -> str:
+    """A JQL string literal. Some project keys are reserved JQL words (CHAR is
+    one), so a bare `project = CHAR` is a syntax error. Always quote."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def expected_key(project: str, issue_id: int) -> str:
     return f"{project}-{issue_id}"
 
@@ -484,7 +490,7 @@ def type_ids_for(jira: Jira, project: str) -> dict[str, str]:
 
 
 def existing_items(jira: Jira, project: str) -> dict[int, dict]:
-    rows = jira.search_all(f"project = {project} ORDER BY key ASC", "summary,status,comment,issuelinks")
+    rows = jira.search_all(f"project = {jql_quote(project)} ORDER BY key ASC", "summary,status,comment,issuelinks")
     return {key_number(r["key"]): r for r in rows}
 
 

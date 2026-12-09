@@ -275,6 +275,25 @@ class Structure(unittest.TestCase):
             have[a]["fields"]["issuelinks"].append({"type": {"name": "Relates"}, "outwardIssue": {"key": k(b)}})
         self.assertEqual(ic.blocks_in_jira(have), blocks)
 
+    # Invariant: jql_quote yields one JQL string literal. It is wrapped in
+    # quotes, every interior quote and backslash is escaped, and unescaping
+    # gives back the input. (A bare reserved word like CHAR broke the first
+    # real run.)
+    @given(st.text(max_size=30))
+    def test_jql_quote_roundtrip(self, value):
+        q = ic.jql_quote(value)
+        self.assertTrue(q.startswith('"') and q.endswith('"') and len(q) >= 2)
+        body, out, i = q[1:-1], [], 0
+        while i < len(body):
+            if body[i] == "\\":
+                self.assertLess(i + 1, len(body))
+                self.assertIn(body[i + 1], '"\\')
+                out.append(body[i + 1]); i += 2
+            else:
+                self.assertNotEqual(body[i], '"')
+                out.append(body[i]); i += 1
+        self.assertEqual("".join(out), value)
+
     # Invariant: key_number inverts expected_key.
     @given(st.from_regex(r"[A-Z][A-Z0-9]{1,9}", fullmatch=True), st.integers(min_value=1, max_value=10**6))
     def test_key_roundtrip(self, project, n):

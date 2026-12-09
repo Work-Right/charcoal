@@ -1,5 +1,13 @@
 [
   {
+    "hash": "5eba06d722bd1fd252ae5f65fcffdae9f3f7947d",
+    "short_hash": "5eba06d",
+    "author": "Bryan Guffey",
+    "date": "2026-11-25T13:00:37-08:00",
+    "message": "fix(440): Blocks links were created backwards; verify now checks direction\n\nJira gives the item named as inwardIssue the type's outward verb, so the\nfirst CHARX dry run recorded \"#257 blocks #182\" instead of the reverse.\nverify only compared link counts, so it reported 0 problems. It now\ncompares (blocker, blocked) pairs, and a property test pins the reading.\nCHARX: deleted the 2 bad links, re-ran, verify clean; confirmed by JQL\nlinkedIssues(\"CHARX-257\", \"is blocked by\") = CHARX-182.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
     "hash": "0fe35a6a99b3dfee3a1f6d15805a7c5bd8afc062",
     "short_hash": "0fe35a6",
     "author": "Bryan Guffey",
