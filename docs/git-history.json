@@ -1,5 +1,13 @@
 [
   {
+    "hash": "ad5f35a883dbc9f882901fe42ab0ebfc9eed99d6",
+    "short_hash": "ad5f35a",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T08:55:41-08:00",
+    "message": "fix(440): quote the project key in JQL (CHAR is a reserved word)\n\nThe first real run into CHAR failed on its first search, before creating\nanything: JQL rejects a bare `project = CHAR`. CHARX never hit this.\nAdds jql_quote with a round-trip property test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
     "hash": "5eba06d722bd1fd252ae5f65fcffdae9f3f7947d",
     "short_hash": "5eba06d",
     "author": "Bryan Guffey",
