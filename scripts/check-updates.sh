@@ -104,7 +104,6 @@ check_tools() {
     printf "       %-28s %-14s %-14s %s\n" "----" "---------" "------" "-----"
 
     local tools=(
-        "chainlink-tracker:chainlink"
         "cargo-watch:cargo-watch"
         "cargo-edit:cargo-add"
     )
