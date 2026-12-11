@@ -1,5 +1,77 @@
 [
   {
+    "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
+    "short_hash": "e6644b0",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T19:51:53-08:00",
+    "message": "feat(439): switch issue tracking from chainlink to Jira CHAR\n\nCharcoal now uses Jira project CHAR as its only tracker. Every chainlink\nissue was imported one-to-one (#N is CHAR-N; 441 items, 33 links, verified).\n\n- .project-template.json marks the project as tracker=jira, key CHAR\n- template sync: git guardrails move to permissions.deny in\n  .claude/settings.json; the chainlink hooks (work-check, prompt-guard,\n  session-start, post-edit-check, pre-web-check), safe-fetch MCP,\n  hook-config and .chainlink/rules are deleted\n- new Jira key CI check (jira-key.yml + check_pr_title.py): a PR title\n  must name a CHAR item; staging -> main promotions are exempt\n- install-hooks.sh: tracker gating hand-ported so the #367 pre-push\n  selection survives; pre-commit no longer exports or backs up issues.db\n- .sesh/config.json and link-shared-dbs.sh stop linking issues.db\n- CLAUDE.md: Jira workflow, quoted JQL key, old #N == CHAR-N\n- charcoal copy of the import tool removed; it lives in project-template\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 47
+  },
+  {
+    "hash": "ad5f35a883dbc9f882901fe42ab0ebfc9eed99d6",
+    "short_hash": "ad5f35a",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T08:55:41-08:00",
+    "message": "fix(440): quote the project key in JQL (CHAR is a reserved word)\n\nThe first real run into CHAR failed on its first search, before creating\nanything: JQL rejects a bare `project = CHAR`. CHARX never hit this.\nAdds jql_quote with a round-trip property test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "5eba06d722bd1fd252ae5f65fcffdae9f3f7947d",
+    "short_hash": "5eba06d",
+    "author": "Bryan Guffey",
+    "date": "2026-11-25T13:00:37-08:00",
+    "message": "fix(440): Blocks links were created backwards; verify now checks direction\n\nJira gives the item named as inwardIssue the type's outward verb, so the\nfirst CHARX dry run recorded \"#257 blocks #182\" instead of the reverse.\nverify only compared link counts, so it reported 0 problems. It now\ncompares (blocker, blocked) pairs, and a property test pins the reading.\nCHARX: deleted the 2 bad links, re-ran, verify clean; confirmed by JQL\nlinkedIssues(\"CHARX-257\", \"is blocked by\") = CHARX-182.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "0fe35a6a99b3dfee3a1f6d15805a7c5bd8afc062",
+    "short_hash": "0fe35a6",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T19:34:45-08:00",
+    "message": "feat(440): chainlink → Jira import script with property tests\n\nCreates items one at a time in chainlink ID order so #N == CHAR-N, and\nstops on the first key mismatch. Resumable after a crash, plus a\nread-only verify. Bodies are built as ADF rather than wiki markup,\nbecause 81 issues contain a literal [ and 22 contain {, and Jira wiki\nmarkup would misread both. 20 property tests; 28/28 hand-made mutants\nkilled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "3430555130848ed495d0af9bc2af6872370fe355",
+    "short_hash": "3430555",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T19:26:44-08:00",
+    "message": "docs(439): Teamwork Collection Premium means 700 Rovo credits\n\nWith 10x the credit budget, Rovo triage on create and the Release Notes\nDrafter on version release move into the workflow instead of on-demand.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "be2f379ecf55d544a60057ccd8200f48bde614c5",
+    "short_hash": "be2f379",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T16:40:32-08:00",
+    "message": "docs(439): record decisions and next steps for the Jira migration\n\nTemplate gets a tracker setting (chainlink|jira) so projects can move one\nat a time; charcoal pilots. git merge allowed. Deciduous review deferred.\nProjects are created in the UI because the MCP cannot create them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "4d1e6110c75f5b4d99178957485294bce1fa7c42",
+    "short_hash": "4d1e611",
+    "author": "Bryan Guffey",
+    "date": "2026-11-22T00:14:39-08:00",
+    "message": "docs(439): slim the Jira migration plan\n\nJira becomes the only tracker, the issue rule is enforced once at merge\n(PR title key check), the git blocklist moves to native Claude Code\npermissions, and the chainlink hooks and session machinery are deleted.\nRecords why Beads and the hook-rebuild option were rejected.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "c6092f6d65b6a771b153246ce47c97a7b410448e",
+    "short_hash": "c6092f6",
+    "author": "Bryan Guffey",
+    "date": "2026-11-21T23:46:40-08:00",
+    "message": "docs(439): research chainlink → Jira Cloud migration\n\nInventory of what chainlink does here (tracking vs guardrails), the\nAtlassian MCP v2 / Automation / Rovo capabilities that matter, a target\nCHAR project setup, the issue-gate redesign, and an import plan that\nkeeps #N == CHAR-N.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "6525241fd4245472f04b943ce04294496a34d3d5",
+    "short_hash": "6525241",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T23:06:52-08:00",
+    "message": "docs(437): say parse_batch_response is test/fuzz-only\n\nPR-Agent on #173 flagged its fixed runpod-cope-b timing label. No client\nrequest uses it; the real paths pass the client's own name().\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
     "hash": "3472ac4e05df0419c88f445dcd956c2e4d934b90",
     "short_hash": "3472ac4",
     "author": "Bryan Guffey",

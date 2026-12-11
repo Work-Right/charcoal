@@ -63,7 +63,21 @@ _real_path() {
     echo "$d/$(basename "$p")"
 }
 
-for db in .chainlink/issues.db .deciduous/deciduous.db; do
+# Which issue tracker this project uses: "tracker" in .project-template.json,
+# or chainlink when that file is missing (projects from before the setting).
+# A file python3 can't read gives "unknown", which skips the chainlink steps.
+_tracker() {
+    local cfg="$1/.project-template.json"
+    [ -f "$cfg" ] || { echo chainlink; return; }
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tracker") or "chainlink")' "$cfg" 2>/dev/null \
+        || echo unknown
+}
+DBS=(.deciduous/deciduous.db)
+if [ "$(_tracker "$REPO_ROOT")" = chainlink ]; then
+    DBS=(.chainlink/issues.db .deciduous/deciduous.db)
+fi
+
+for db in "${DBS[@]}"; do
     target="$PRIMARY/$db"
     link="$REPO_ROOT/$db"
     # A worktree whose whole DB folder links to the primary's (tandem's
