@@ -1,5 +1,13 @@
 [
   {
+    "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
+    "short_hash": "e6644b0",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T19:51:53-08:00",
+    "message": "feat(439): switch issue tracking from chainlink to Jira CHAR\n\nCharcoal now uses Jira project CHAR as its only tracker. Every chainlink\nissue was imported one-to-one (#N is CHAR-N; 441 items, 33 links, verified).\n\n- .project-template.json marks the project as tracker=jira, key CHAR\n- template sync: git guardrails move to permissions.deny in\n  .claude/settings.json; the chainlink hooks (work-check, prompt-guard,\n  session-start, post-edit-check, pre-web-check), safe-fetch MCP,\n  hook-config and .chainlink/rules are deleted\n- new Jira key CI check (jira-key.yml + check_pr_title.py): a PR title\n  must name a CHAR item; staging -> main promotions are exempt\n- install-hooks.sh: tracker gating hand-ported so the #367 pre-push\n  selection survives; pre-commit no longer exports or backs up issues.db\n- .sesh/config.json and link-shared-dbs.sh stop linking issues.db\n- CLAUDE.md: Jira workflow, quoted JQL key, old #N == CHAR-N\n- charcoal copy of the import tool removed; it lives in project-template\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 47
+  },
+  {
     "hash": "ad5f35a883dbc9f882901fe42ab0ebfc9eed99d6",
     "short_hash": "ad5f35a",
     "author": "Bryan Guffey",

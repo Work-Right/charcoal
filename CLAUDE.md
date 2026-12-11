@@ -62,8 +62,10 @@ in Rust, but I can read it and follow along when things are well-commented.
   `#N` is `CHAR-N`.
 - **Git guardrails** are Claude Code permissions (`permissions.deny` in
   `.claude/settings.json`): rebase, reset, cherry-pick, tag, branch
-  delete/rename, clean, am, apply, `checkout .`, `restore .`, force-push and
-  turning the git hooks off (`--no-verify`, `core.hooksPath`) are refused.
+  delete/rename, clean, am, apply, discarding files (`checkout .`,
+  `checkout -- <path>`, `checkout -f`, `restore .`), deleting remote branches
+  (`push --delete`), force-push in any spelling and turning the git hooks off
+  (`--no-verify`, `core.hooksPath`) are refused.
   `git merge` is allowed. Don't work around a refusal; say so instead.
 
 **TDD workflow.** Write/finalize the spec, produce a test-driven implementation
