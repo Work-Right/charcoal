@@ -44,7 +44,7 @@ hook, the session machinery and the issue-database backups are deleted. Old
 | Rules injected into every prompt (`prompt-guard.py`, `.chainlink/rules/`) | **Delete** | About 17 KB on the first prompt plus a reminder on every prompt. It repeats CLAUDE.md and adds generic advice current models already follow. Anything project-specific in `rust.md`/`project.md` that isn't in CLAUDE.md gets folded in first. |
 | Session start / end / breadcrumbs (`session-start.py`) | **Delete** | Handoffs move to Jira (§4). Breadcrumbs are covered by deciduous and Claude Code compaction. |
 | Lint + stub check after edit (`post-edit-check.py`) | **Delete** | The pre-push hook and CI already run clippy and the tests |
-| Web-fetch rules + `safe-fetch` MCP (`pre-web-check.py`) | **Keep for now** | Prompt-injection defence is a separate question. Move `web.md` to `.claude/rules/` so it no longer lives in `.chainlink/`. Review separately. |
+| Web-fetch rules + `safe-fetch` MCP (`pre-web-check.py`) | **Dropped** (decided 2026-12-09) | Reviewed separately as planned: Claude Code's own WebFetch handling and auto mode cover it, so Jira projects get neither the hook nor the MCP (project-template #99). The SSRF gap in safe-fetch (template #88) was accepted until each chainlink project moves. |
 | Pre-commit chainlink export + `issues.db` R2 backup | **Delete** | Jira is the system of record. The deciduous backup stays. |
 | Changelog line on `issue close` | **Delete** | It wrote entries backwards 7×. Handwritten entries continue, with the Release Notes Drafter (Premium has it) as a first draft. |
 
@@ -208,7 +208,7 @@ mapping costs more than losing exact dates.
    - add `permissions.deny` (§4c)
    - remove the `work-check`, `prompt-guard`, `session-start` and
      `post-edit-check` hook entries
-   - point `pre-web-check` at `.claude/rules/web.md`
+   - remove `pre-web-check` too, with the safe-fetch MCP (§2: dropped)
 
    In `.claude/settings.local.json`, drop the chainlink allows.
 3. Delete those four hook scripts, `.chainlink/hook-config.json` and the

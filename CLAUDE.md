@@ -62,11 +62,15 @@ in Rust, but I can read it and follow along when things are well-commented.
   `#N` is `CHAR-N`.
 - **Git guardrails** are Claude Code permissions (`permissions.deny` in
   `.claude/settings.json`): rebase, reset, cherry-pick, tag, branch
-  delete/rename, clean, am, apply, discarding files (`checkout .`,
-  `checkout -- <path>`, `checkout -f`, `restore .`), deleting remote branches
+  delete/rename, clean, am, apply, most ways of discarding files (`checkout .`,
+  `checkout -- <path>`, `checkout -f`, `restore .`, `restore --worktree`),
+  deleting remote branches
   (`push --delete`), force-push in any spelling and turning the git hooks off
   (`--no-verify`, `core.hooksPath`) are refused.
   `git merge` is allowed. Don't work around a refusal; say so instead.
+  The rules match the START of a command, so some discarding commands still
+  get through (plain `git restore <path>`, `git checkout <ref> <path>`).
+  Treat them as blocked anyway: never discard uncommitted work.
 - **PRs.** All work goes through PRs. Feature and fix branches start from
   `staging` and open their PR against `staging`; `staging` reaches `main`
   through a promotion PR. Direct commits and pushes to `main` are blocked.

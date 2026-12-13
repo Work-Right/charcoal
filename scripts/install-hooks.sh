@@ -5,8 +5,9 @@
 #   ./scripts/install-hooks.sh
 #
 # Hooks installed:
-#   pre-commit  — blocks main commits; runs format check; auto-exports
-#                 chainlink issues + deciduous graph; backs up DBs to S3
+#   pre-commit  — blocks main commits; runs format check; syncs the
+#                 deciduous graph (+ chainlink export on chainlink
+#                 projects); backs up DBs to S3
 #   pre-push    — blocks main pushes; runs lint + only the tests the push
 #                 affects (the full suite runs in CI — #367)
 #   pre-merge-commit — blocks merge commits on main

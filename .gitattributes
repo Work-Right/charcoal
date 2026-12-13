@@ -26,7 +26,8 @@ docs/git-history.json merge=keep-ours linguist-generated=true -diff
 # record-level union driver, `merge=chainlink-union`; if a downstream project
 # still has that line, delete it together with `scripts/merge-chainlink-export.mjs`.)
 
-# Chainlink appends an entry on every session end, on whatever branch is
-# checked out; two branches touching the changelog is the normal case,
-# not a conflict. The built-in union driver keeps both sides' lines.
+# Entries are appended at the top by many branches at once; two branches
+# adding entries is the normal case, not a conflict. The built-in union
+# driver keeps both sides' lines. The cost: two branches EDITING the same
+# entry merge silently too, so check CHANGELOG.md after such a merge.
 CHANGELOG.md merge=union
