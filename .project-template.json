@@ -7,7 +7,9 @@
   "sync": {
     "skip": [
       ".github/workflows/deploy-pages.yml",
-      ".github/workflows/cleanup-decision-graphs.yml"
+      ".github/workflows/cleanup-decision-graphs.yml",
+      ".gitattributes",
+      ".sesh/config.json"
     ]
   }
 }
