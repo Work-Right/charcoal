@@ -3,7 +3,9 @@
 # primary checkout's, so every worktree (e.g. each Sesh session) reads and
 # writes the same issues and decision graph instead of a throwaway copy.
 #
-# Usage (from inside a linked worktree; .sesh/config.json runs it per session):
+# Usage (from inside a linked worktree; the template's .sesh/config.json runs
+# it per session, but a project with its own Sesh setup may link the DBs
+# itself instead, so check that file before assuming this runs):
 #   ./scripts/link-shared-dbs.sh
 #
 # Each DB becomes a symlink to the primary checkout's file. SQLite resolves
