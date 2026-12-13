@@ -28,6 +28,12 @@
 # block for the migration pattern.
 .gitignore.local
 
+# ── Impeccable (per-project state) ─────────────────────────────────
+# .impeccable/config.json (from `impeccable hooks on`) is committed.
+# These two are per-person: hook consent, and the hook's cache.
+.impeccable/config.local.json
+.impeccable/hook.cache.json
+
 # ── macOS ──────────────────────────────────────────────────────────
 .DS_Store
 .AppleDouble

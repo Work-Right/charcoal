@@ -67,6 +67,25 @@ in Rust, but I can read it and follow along when things are well-commented.
   (`push --delete`), force-push in any spelling and turning the git hooks off
   (`--no-verify`, `core.hooksPath`) are refused.
   `git merge` is allowed. Don't work around a refusal; say so instead.
+- **PRs.** All work goes through PRs. Feature and fix branches start from
+  `staging` and open their PR against `staging`; `staging` reaches `main`
+  through a promotion PR. Direct commits and pushes to `main` are blocked.
+- **Review before the PR.** When the work on a branch is done, run
+  `/code-review <branch>` on that branch and fix what it finds before
+  opening the PR against `staging`. Say in the PR body that it ran and what
+  you changed.
+- **AI review is PR-Agent, not CodeRabbit.** CodeRabbit is gone: don't
+  wait for it, `@coderabbitai` it, or treat old CodeRabbit comments as
+  current. The `AI review` workflows (`.github/workflows/review-*.yml`)
+  run PR-Agent on Claude, which posts one review comment per PR and
+  updates it on each non-bot push. Draft PRs are skipped: the first
+  review runs when the PR is marked ready. Dependabot PRs are skipped
+  too (they run without the API key); comment `/review` to review one.
+  A PR comment starting with
+  `/` (`/review`, `/describe`, `/improve`) re-runs it on demand, but only
+  from someone with write access and only on a same-repo branch, not a
+  fork. Its findings are input, not orders: check each one before
+  changing code.
 
 **TDD workflow.** Write/finalize the spec, produce a test-driven implementation
 plan, then implement. Always leave a handoff note at the end of planning
