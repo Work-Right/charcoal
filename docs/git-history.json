@@ -861,7 +861,7 @@
     "author": "Bryan Guffey",
     "date": "2026-10-09T06:58:18-07:00",
     "message": "fix(387): the sweep needs the exact deadline it read; delete locks in the shared order\n\nCodex review:\n- pull_refresh_forward_if_streak now takes the deadline the sweep read and\n  writes only while next_refresh_at still equals it (and is ahead of now).\n  A failed full scan writes a fresh retry without touching the streak, so\n  \"still in the future\" alone let the sweep clobber it.\n- Postgres delete_user_data takes the scan_queue then users row locks up\n  front, the order apply_refresh_schedule and the sweep use; deleting\n  scan_state before users deadlocked against the sweep. (A separate,\n  pre-existing tick-vs-schedule order issue is logged as #405.)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_011A7Hxj42hpg7y8W875eVv3",
-    "files_changed": 8
+    "files_changed": null
   },
   {
     "hash": "0a3dd44be310f41d2471bc5149a4ec01c6e267f0",

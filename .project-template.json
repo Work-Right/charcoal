@@ -1,1 +1,13 @@
-{"tracker": "jira", "jira": {"site": "makeworkbetter.atlassian.net", "key": "CHAR"}}
+{
+  "tracker": "jira",
+  "jira": {
+    "site": "makeworkbetter.atlassian.net",
+    "key": "CHAR"
+  },
+  "sync": {
+    "skip": [
+      ".github/workflows/deploy-pages.yml",
+      ".github/workflows/cleanup-decision-graphs.yml"
+    ]
+  }
+}
