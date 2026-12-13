@@ -9,7 +9,9 @@
 # Each DB becomes a symlink to the primary checkout's file. SQLite resolves
 # the link, so its lock and journal live with the real DB and concurrent
 # writers from different worktrees coordinate. The primary's DB need not
-# exist yet: the first write through the link creates it there.
+# exist yet: the first write through the link creates it there. Its folder
+# must exist, though (SQLite can't create a file in a missing folder), so
+# this creates the primary's folder before linking.
 #
 # A worktree that already has a real DB file keeps it (with a warning) —
 # it may hold work that isn't in the primary's DB. A DB whose folder is
@@ -63,7 +65,21 @@ _real_path() {
     echo "$d/$(basename "$p")"
 }
 
-for db in .chainlink/issues.db .deciduous/deciduous.db; do
+# Which issue tracker this project uses: "tracker" in .project-template.json,
+# or chainlink when that file is missing (projects from before the setting).
+# A file python3 can't read gives "unknown", which skips the chainlink steps.
+_tracker() {
+    local cfg="$1/.project-template.json"
+    [ -f "$cfg" ] || { echo chainlink; return; }
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tracker") or "chainlink")' "$cfg" 2>/dev/null \
+        || echo unknown
+}
+DBS=(.deciduous/deciduous.db)
+if [ "$(_tracker "$REPO_ROOT")" = chainlink ]; then
+    DBS=(.chainlink/issues.db .deciduous/deciduous.db)
+fi
+
+for db in "${DBS[@]}"; do
     target="$PRIMARY/$db"
     link="$REPO_ROOT/$db"
     # A worktree whose whole DB folder links to the primary's (tandem's
@@ -73,11 +89,16 @@ for db in .chainlink/issues.db .deciduous/deciduous.db; do
         echo "✅ $db is already shared (its folder links to the primary's)"
         continue
     fi
-    if [ -L "$link" ]; then
-        ln -sfn "$target" "$link"
-    elif [ -e "$link" ]; then
+    if [ -e "$link" ] && [ ! -L "$link" ]; then
         echo "⚠️  $db is a real file in this worktree — leaving it; it is not shared or backed up."
         continue
+    fi
+    # The primary may not have the folder yet (deciduous hasn't run there,
+    # or its .gitkeep was never committed); a link into a missing folder
+    # dangles and SQLite can't open the DB through it.
+    mkdir -p "$(dirname "$target")"
+    if [ -L "$link" ]; then
+        ln -sfn "$target" "$link"
     else
         mkdir -p "$(dirname "$link")"
         ln -s "$target" "$link"

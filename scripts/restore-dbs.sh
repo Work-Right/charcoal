@@ -19,7 +19,9 @@
 # and BACKUP_S3_ENDPOINT to be set — either in .env or the environment.
 #
 # The restored files:
-#   .chainlink/issues.db    — chainlink issue tracker database
+#   .chainlink/issues.db    — chainlink issue tracker database (only when the
+#                             project's tracker is chainlink, see
+#                             .project-template.json)
 #   .deciduous/deciduous.db — deciduous decision graph database
 
 set -e
@@ -101,10 +103,22 @@ ENDPOINT=(--endpoint-url "$BACKUP_S3_ENDPOINT" --region "${BACKUP_S3_REGION:-aut
 
 if [ "$MODE" = list ]; then
     # `aws s3 ls` prints "<date> <time> <size> <name>"; group by stamp.
-    if ! listing=$(aws s3 ls "$S3/history/" "${ENDPOINT[@]}"); then
-        echo "❌ Couldn't list $S3/history/ — check bucket name and credentials"
+    # `aws s3 ls` exits 1 with no output when nothing is under the prefix
+    # (a new project before its first commit); a real failure says why on
+    # stderr.
+    _ls_err="$(mktemp)"
+    if ! listing=$(aws s3 ls "$S3/history/" "${ENDPOINT[@]}" 2>"$_ls_err"); then
+        if [ ! -s "$_ls_err" ] && [ -z "$listing" ]; then
+            rm -f "$_ls_err"
+            echo "No backups yet in ${S3#s3://}/history/: the next commit makes the first one."
+            exit 0
+        fi
+        echo "❌ Couldn't list $S3/history/ — check bucket name and credentials:"
+        sed 's/^/   /' "$_ls_err"
+        rm -f "$_ls_err"
         exit 1
     fi
+    rm -f "$_ls_err"
     echo "$listing" | awk '{ print $NF }' \
         | sed -nE 's/^(issues|deciduous)-(.+)\.db$/\2 \1/p' | sort \
         | awk '{ dbs[$1] = dbs[$1] " " $2 } END { for (s in dbs) print s ":" dbs[s] }' | sort
@@ -137,9 +151,25 @@ _real_path() {
     echo "$d/$(basename "$p")"
 }
 
-mkdir -p "$REPO_ROOT/.chainlink" "$REPO_ROOT/.deciduous"
-ISSUES_DEST="$(_real_path "$REPO_ROOT/.chainlink/issues.db")"
+# Which issue tracker this project uses: "tracker" in .project-template.json,
+# or chainlink when that file is missing (projects from before the setting).
+# A file python3 can't read gives "unknown", which skips the chainlink steps.
+_tracker() {
+    local cfg="$1/.project-template.json"
+    [ -f "$cfg" ] || { echo chainlink; return; }
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tracker") or "chainlink")' "$cfg" 2>/dev/null \
+        || echo unknown
+}
+TRACKER="$(_tracker "$REPO_ROOT")"
+
+mkdir -p "$REPO_ROOT/.deciduous"
 DECIDUOUS_DEST="$(_real_path "$REPO_ROOT/.deciduous/deciduous.db")"
+DBS=("$DECIDUOUS_DEST")
+if [ "$TRACKER" = chainlink ]; then
+    mkdir -p "$REPO_ROOT/.chainlink"
+    ISSUES_DEST="$(_real_path "$REPO_ROOT/.chainlink/issues.db")"
+    DBS=("$ISSUES_DEST" "$DECIDUOUS_DEST")
+fi
 
 # SQLite keeps -wal/-shm beside a DB while it's open (and -journal mid-
 # write). Through the links, other checkouts and sessions share these DBs,
@@ -147,7 +177,7 @@ DECIDUOUS_DEST="$(_real_path "$REPO_ROOT/.deciduous/deciduous.db")"
 # WAL would be replayed onto the restored file. Check both before writing
 # either, so a refusal leaves nothing half-restored.
 SIDECARS=()
-for _db in "$ISSUES_DEST" "$DECIDUOUS_DEST"; do
+for _db in "${DBS[@]}"; do
     for _ext in -wal -shm -journal; do
         if [ -e "$_db$_ext" ]; then SIDECARS+=("$_db$_ext"); fi
     done
@@ -168,7 +198,9 @@ _drop_sidecars() {
 
 # ── chainlink issues ─────────────────────────────────────────────────
 RESTORE_FAILED=0
-if aws s3 cp "$S3/$ISSUES_KEY" "$ISSUES_DEST" "${ENDPOINT[@]}" --quiet; then
+if [ "$TRACKER" != chainlink ]; then
+    echo "⏭️  Tracker is $TRACKER, not chainlink: issues.db not restored"
+elif aws s3 cp "$S3/$ISSUES_KEY" "$ISSUES_DEST" "${ENDPOINT[@]}" --quiet; then
     _drop_sidecars "$ISSUES_DEST"
     echo "✅ .chainlink/issues.db restored ($ISSUES_DEST)"
 else
@@ -192,4 +224,8 @@ if [ "$RESTORE_FAILED" -ne 0 ]; then
     echo "Done with errors — at least one restore failed."
     exit 1
 fi
-echo "Done. Run 'chainlink list' and 'deciduous nodes' to verify."
+if [ "$TRACKER" = chainlink ]; then
+    echo "Done. Run 'chainlink list' and 'deciduous nodes' to verify."
+else
+    echo "Done. Run 'deciduous nodes' to verify."
+fi

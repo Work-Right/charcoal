@@ -1,0 +1,36 @@
+# Every PR title must name this project's Jira item (e.g. `CHAR-123: …`).
+# The key comes from .project-template.json. Promotion PRs (staging → main)
+# and bot PRs are exempt; see scripts/check_pr_title.py.
+#
+# Template-managed (project-template, template-jira/). Make "Jira key in PR
+# title" a required check on main so it actually blocks a merge.
+name: Jira key
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: Jira key in PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .project-template.json
+            scripts/check_pr_title.py
+          sparse-checkout-cone-mode: false
+      # The title is attacker-controlled text: pass it through the
+      # environment, never interpolate it into the script.
+      - run: python3 scripts/check_pr_title.py
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}

@@ -3108,9 +3108,9 @@
       "node_type": "goal",
       "title": "Execute #206 cost-guard plan: per-scan ScanCostMeter backstop enforced at the per-RunPod-call boundary",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-06-22T21:41:17.826091-07:00",
-      "updated_at": "2026-06-22T21:41:17.826091-07:00",
+      "updated_at": "2026-11-21T00:30:58.373142-08:00",
       "metadata_json": "{\"branch\":\"feat/cope-b-cost-guard\",\"confidence\":90,\"prompt\":\"User: start executing #206\"}"
     },
     {
@@ -3185,9 +3185,9 @@
       "node_type": "goal",
       "title": "Execute #208 decouple plan: collect->burst->score phased scan (schema v9 + 2 new tables + phase marker), golden-test-first, 7 chunks",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-06-23T13:40:08.799160-07:00",
-      "updated_at": "2026-06-23T13:40:08.799160-07:00",
+      "updated_at": "2026-11-21T00:30:58.378897-08:00",
       "metadata_json": "{\"branch\":\"feat/cope-b-cost-guard\",\"commit\":\"07a67ab\",\"confidence\":90,\"prompt\":\"User: hold until the implementation work joins it, which you can begin now. plan is approved.\"}"
     },
     {
@@ -3339,9 +3339,9 @@
       "node_type": "goal",
       "title": "Onboarding speed + reliability (#207): make big-account scans survive, measure where the 2h+ goes, fix what's cheap",
       "description": null,
-      "status": "pending",
+      "status": "rejected",
       "created_at": "2026-06-25T21:04:20.085107-07:00",
-      "updated_at": "2026-06-25T21:04:20.085107-07:00",
+      "updated_at": "2026-11-21T00:30:58.389447-08:00",
       "metadata_json": "{\"branch\":\"feat/runpod-latency-split\",\"confidence\":90,\"prompt\":\"Watching staging scans + 'we still have the general issue of the api speed being the real gate... are we at max speed now?'\"}"
     },
     {
@@ -3625,9 +3625,9 @@
       "node_type": "goal",
       "title": "Batch the RunPod classifier (#186): one /runsync per N texts to cut warm-idle GPU cost toward $1/onboarding",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-06-28T11:08:24.424839-07:00",
-      "updated_at": "2026-06-28T11:08:24.424839-07:00",
+      "updated_at": "2026-11-21T00:30:58.366699-08:00",
       "metadata_json": "{\"branch\":\"feat/batch-runpod-classifier\",\"confidence\":90,\"prompt\":\"This branch can go away, we should be moving to starting 186. I merged the PR from this branch to staging already.\"}"
     },
     {
@@ -7475,9 +7475,9 @@
       "node_type": "goal",
       "title": "#328: assess hickory v0.26.2 advisories + all 51 open Dependabot alerts for actual exposure",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-09-03T15:45:16.114458-07:00",
-      "updated_at": "2026-09-03T15:45:16.114458-07:00",
+      "updated_at": "2026-11-21T00:30:58.384210-08:00",
       "metadata_json": "{\"branch\":\"staging\",\"confidence\":90,\"prompt\":\"Split, check are we at risk here: https://github.com/hickory-dns/hickory-dns/releases/tag/v0.26.2 Also, validate the other dependabot items that are open to see if they actually affect us\"}"
     },
     {
@@ -14229,9 +14229,9 @@
       "node_type": "action",
       "title": "Implement #437 Task 1-2: Python loopback server (RunPod wire format, startup guards)",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-11-20T22:16:13.850674-08:00",
-      "updated_at": "2026-11-20T22:16:13.850674-08:00",
+      "updated_at": "2026-11-20T23:34:45.751831-08:00",
       "metadata_json": "{\"branch\":\"feat/437-local-cope-b\",\"commit\":\"f86f2f6\",\"confidence\":80,\"files\":[\"gpu/cope-b-local/server.py\",\"gpu/cope-b-local/tests/\"]}"
     },
     {
@@ -14251,9 +14251,9 @@
       "node_type": "action",
       "title": "Implement #437 Tasks 3-5: Rust local identity, backend selection, eval arm",
       "description": null,
-      "status": "pending",
+      "status": "completed",
       "created_at": "2026-11-20T22:25:21.820993-08:00",
-      "updated_at": "2026-11-20T22:25:21.820993-08:00",
+      "updated_at": "2026-11-20T23:34:45.746475-08:00",
       "metadata_json": "{\"branch\":\"feat/437-local-cope-b\",\"commit\":\"1c35a06\",\"confidence\":80,\"files\":[\"src/toxicity/runpod_cope_b.rs\",\"src/toxicity/classifier.rs\",\"src/cli/eval_classifiers/models.rs\"]}"
     },
     {
@@ -14266,6 +14266,259 @@
       "created_at": "2026-11-20T22:49:20.318034-08:00",
       "updated_at": "2026-11-20T22:49:20.318034-08:00",
       "metadata_json": "{\"branch\":\"feat/437-local-cope-b\",\"commit\":\"3472ac4\",\"confidence\":90}"
+    },
+    {
+      "id": 1307,
+      "change_id": "33862991-c5ca-4692-8a52-fb9f577e1445",
+      "node_type": "outcome",
+      "title": "PR #173 ready at 6525241: CI both jobs + Semgrep + PR-Agent green; 5/6 findings resolved, 1 declined (test-only helper label); added probe-before-classify to gate/compare",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-20T23:14:32.732790-08:00",
+      "updated_at": "2026-11-20T23:14:32.732790-08:00",
+      "metadata_json": "{\"branch\":\"feat/437-local-cope-b\",\"commit\":\"6525241\",\"confidence\":90}"
+    },
+    {
+      "id": 1308,
+      "change_id": "88e7b1ca-af84-4d64-aa77-f925646d2c25",
+      "node_type": "outcome",
+      "title": "PR #173 merged to staging (1ea773b); #437 closed",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-20T23:34:45.726307-08:00",
+      "updated_at": "2026-11-20T23:34:45.726307-08:00",
+      "metadata_json": "{\"branch\":\"feat/437-local-cope-b\",\"confidence\":95}"
+    },
+    {
+      "id": 1309,
+      "change_id": "8572e5c3-418c-4dbd-8b32-e6f21d65e09a",
+      "node_type": "goal",
+      "title": "Triage older backlog for redundant/obsolete issues (#438)",
+      "description": null,
+      "status": "completed",
+      "created_at": "2026-11-21T00:21:26.746996-08:00",
+      "updated_at": "2026-11-21T00:30:58.456221-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":85,\"prompt\":\"What in the older backlog is now redundant or unnecessary?\"}"
+    },
+    {
+      "id": 1310,
+      "change_id": "fce4ff31-6b22-4326-bc57-396ac8f5226b",
+      "node_type": "outcome",
+      "title": "Backlog triage: ~42 issues clearly done/superseded/obsolete, ~12 probable, 6 to narrow; nothing closed pending Bryan",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-21T00:25:44.086260-08:00",
+      "updated_at": "2026-11-21T00:25:44.086260-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":80}"
+    },
+    {
+      "id": 1311,
+      "change_id": "d7996e8d-a91d-4786-9604-10401a1d1504",
+      "node_type": "option",
+      "title": "Close the 42 clearly-done/superseded/obsolete issues with evidence comments",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-21T00:30:25.759741-08:00",
+      "updated_at": "2026-11-21T00:30:25.759741-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":85}"
+    },
+    {
+      "id": 1312,
+      "change_id": "ca90057c-153c-475d-99f5-69a86fde433a",
+      "node_type": "option",
+      "title": "Leave backlog open until every item is re-verified against staging",
+      "description": null,
+      "status": "rejected",
+      "created_at": "2026-11-21T00:30:25.774480-08:00",
+      "updated_at": "2026-11-21T00:30:45.915456-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":40}"
+    },
+    {
+      "id": 1313,
+      "change_id": "4c8348a4-b99d-46e1-a6a1-b909b73580ac",
+      "node_type": "decision",
+      "title": "Close the 42; hold the 12 probable + 6 narrow items for Bryan",
+      "description": null,
+      "status": "completed",
+      "created_at": "2026-11-21T00:30:25.788697-08:00",
+      "updated_at": "2026-11-21T00:30:58.445997-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":85,\"prompt\":\"Yes, and make sure you record this on the appropriate deciduous notes\"}"
+    },
+    {
+      "id": 1314,
+      "change_id": "663caf63-3259-4519-a125-106193702d41",
+      "node_type": "action",
+      "title": "Closing 42 backlog issues with --no-changelog and per-issue evidence comments",
+      "description": null,
+      "status": "completed",
+      "created_at": "2026-11-21T00:30:25.810335-08:00",
+      "updated_at": "2026-11-21T00:30:58.451276-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"commit\":\"3119f9b\",\"confidence\":85}"
+    },
+    {
+      "id": 1315,
+      "change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "node_type": "outcome",
+      "title": "Closed 43 backlog issues (open 182 -> 139); 12 probable + 6 narrow held for Bryan",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-21T00:30:58.409775-08:00",
+      "updated_at": "2026-11-21T00:30:58.409775-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"commit\":\"3119f9b\",\"confidence\":90}"
+    },
+    {
+      "id": 1316,
+      "change_id": "46222b8f-9934-4d91-a1f4-7c45fb221f8d",
+      "node_type": "goal",
+      "title": "Research chainlink → Jira Cloud migration via Atlassian MCP",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-21T23:40:46.302278-08:00",
+      "updated_at": "2026-11-21T23:40:46.302278-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"confidence\":80,\"prompt\":\"Let's migrate from using chainlink as our issue tracker to using the Atlassian MCP server and a Jira Cloud project to track all our issues. I'm looking for research from you on the best way to do this that maintains the discipline of making sure we have issues for work and some of the ad-hoc things chainlink does that aren't really about issue tracking but also starts to leverage some of Atlassian's own tooling and sauce they've added to Jira to help with this.\"}"
+    },
+    {
+      "id": 1317,
+      "change_id": "72b4086b-e799-415e-ab5c-ed3f471e3f28",
+      "node_type": "outcome",
+      "title": "Research report: chainlink→Jira plan (#N==CHAR-N import, local issue gate, automation on promotion flow)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-21T23:47:03.918387-08:00",
+      "updated_at": "2026-11-21T23:47:03.918387-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"c6092f6\",\"confidence\":80,\"files\":[\"docs/plans/2026-11-21-chainlink-to-jira-migration-research.md\"]}"
+    },
+    {
+      "id": 1318,
+      "change_id": "5ca51a2f-e407-44fd-bbb0-d910d68994fa",
+      "node_type": "option",
+      "title": "Rebuild chainlink's hooks around Jira (original report)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:13:21.067833-08:00",
+      "updated_at": "2026-11-22T00:13:21.067833-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"confidence\":60}"
+    },
+    {
+      "id": 1319,
+      "change_id": "2b17f71b-e3c3-4649-9792-641cd2beaf82",
+      "node_type": "option",
+      "title": "Beads as a local tracker with two-way Jira sync",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:13:21.083885-08:00",
+      "updated_at": "2026-11-22T00:13:21.083885-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"confidence\":20}"
+    },
+    {
+      "id": 1320,
+      "change_id": "b4c72ac0-5856-4e39-b59f-958a205fc2cb",
+      "node_type": "option",
+      "title": "Jira as the only tracker; check at merge; native permissions; delete the rest",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:13:21.098110-08:00",
+      "updated_at": "2026-11-22T00:13:21.098110-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"confidence\":85}"
+    },
+    {
+      "id": 1321,
+      "change_id": "b1194a06-fa68-47e7-946b-ea41c33dbc0e",
+      "node_type": "decision",
+      "title": "Slim migration: Jira only tracker, merge-time key check, native permissions, delete chainlink hooks",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:13:24.694258-08:00",
+      "updated_at": "2026-11-22T00:13:24.694258-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"confidence\":85,\"prompt\":\"yes\"}"
+    },
+    {
+      "id": 1322,
+      "change_id": "dcee6e4d-9e23-4588-bd08-d676a440310f",
+      "node_type": "action",
+      "title": "Rewrite research report around the slim plan",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:13:42.750837-08:00",
+      "updated_at": "2026-11-22T00:13:42.750837-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"c6092f6\",\"confidence\":85,\"files\":[\"docs/plans/2026-11-21-chainlink-to-jira-migration-research.md\"]}"
+    },
+    {
+      "id": 1323,
+      "change_id": "47f93dcf-af5f-47f0-8aa0-23b3c894da31",
+      "node_type": "outcome",
+      "title": "Slim plan written and pushed (4d1e611)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-22T00:14:59.851428-08:00",
+      "updated_at": "2026-11-22T00:14:59.851428-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"4d1e611\",\"confidence\":85}"
+    },
+    {
+      "id": 1324,
+      "change_id": "1f940049-090a-4748-8aae-8cdc9789513e",
+      "node_type": "outcome",
+      "title": "Bryan's decisions recorded: template tracker setting, CHAR Kanban, git merge allowed, deciduous review deferred (be2f379)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-24T16:41:03.171844-08:00",
+      "updated_at": "2026-11-24T16:41:03.171844-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"be2f379\",\"confidence\":90}"
+    },
+    {
+      "id": 1325,
+      "change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "node_type": "action",
+      "title": "Write chainlink→Jira import script (tools/jira-import), dry-run target CHARX",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-24T19:29:05.439182-08:00",
+      "updated_at": "2026-11-24T19:29:05.439182-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"3430555\",\"confidence\":80,\"files\":[\"tools/jira-import/import_chainlink.py\"]}"
+    },
+    {
+      "id": 1326,
+      "change_id": "1727cc16-14d6-4231-b128-231e19a99c08",
+      "node_type": "outcome",
+      "title": "Import script + 20 property tests, 28/28 mutants killed; offline plan validated on all 867 real bodies; network run blocked on auth email",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-24T19:35:01.763931-08:00",
+      "updated_at": "2026-11-24T19:35:01.763931-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"0fe35a6\",\"confidence\":85}"
+    },
+    {
+      "id": 1327,
+      "change_id": "2afebbd8-f91e-453c-a1f4-262c8159c7c8",
+      "node_type": "outcome",
+      "title": "CHARX dry run: 440 items, 427 comments, 33 links; verify 0 problems after fixing reversed Blocks links (verify proven to fail on tampered DB)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-11-25T13:00:54.235206-08:00",
+      "updated_at": "2026-11-25T13:00:54.235206-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"5eba06d\",\"confidence\":90}"
+    },
+    {
+      "id": 1328,
+      "change_id": "5338776f-b1db-410a-a958-1944007b635a",
+      "node_type": "outcome",
+      "title": "CHAR import complete: 441 items, 33 links, verify 0 problems; Blocks direction confirmed",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-09T09:12:14.307959-08:00",
+      "updated_at": "2026-12-09T09:12:14.307959-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"ad5f35a\",\"confidence\":95}"
+    },
+    {
+      "id": 1329,
+      "change_id": "c52f928b-6fbe-459c-bd5b-98cb37154948",
+      "node_type": "action",
+      "title": "Charcoal cutover to Jira CHAR: template sync, hooks removed, PR-title check",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-09T19:52:13.174599-08:00",
+      "updated_at": "2026-12-09T19:52:13.174599-08:00",
+      "metadata_json": "{\"branch\":\"sesh/research-jira-migration-best-practices\",\"commit\":\"e6644b0\",\"confidence\":90}"
     }
   ],
   "edges": [
@@ -29085,6 +29338,314 @@
       "weight": 1.0,
       "rationale": "result",
       "created_at": "2026-11-20T22:49:20.336213-08:00"
+    },
+    {
+      "id": 1358,
+      "from_node_id": 1305,
+      "to_node_id": 1307,
+      "from_change_id": "77ae1783-cf78-4cbe-9145-d95f898fdc4c",
+      "to_change_id": "33862991-c5ca-4692-8a52-fb9f577e1445",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "PR review result",
+      "created_at": "2026-11-20T23:14:32.747620-08:00"
+    },
+    {
+      "id": 1359,
+      "from_node_id": 1307,
+      "to_node_id": 1308,
+      "from_change_id": "33862991-c5ca-4692-8a52-fb9f577e1445",
+      "to_change_id": "88e7b1ca-af84-4d64-aa77-f925646d2c25",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "merged",
+      "created_at": "2026-11-20T23:34:45.740962-08:00"
+    },
+    {
+      "id": 1360,
+      "from_node_id": 1309,
+      "to_node_id": 1310,
+      "from_change_id": "8572e5c3-418c-4dbd-8b32-e6f21d65e09a",
+      "to_change_id": "fce4ff31-6b22-4326-bc57-396ac8f5226b",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "triage result",
+      "created_at": "2026-11-21T00:25:44.101684-08:00"
+    },
+    {
+      "id": 1361,
+      "from_node_id": 1309,
+      "to_node_id": 1311,
+      "from_change_id": "8572e5c3-418c-4dbd-8b32-e6f21d65e09a",
+      "to_change_id": "d7996e8d-a91d-4786-9604-10401a1d1504",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "option",
+      "created_at": "2026-11-21T00:30:25.818140-08:00"
+    },
+    {
+      "id": 1362,
+      "from_node_id": 1309,
+      "to_node_id": 1312,
+      "from_change_id": "8572e5c3-418c-4dbd-8b32-e6f21d65e09a",
+      "to_change_id": "ca90057c-153c-475d-99f5-69a86fde433a",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "option",
+      "created_at": "2026-11-21T00:30:25.823154-08:00"
+    },
+    {
+      "id": 1363,
+      "from_node_id": 1311,
+      "to_node_id": 1313,
+      "from_change_id": "d7996e8d-a91d-4786-9604-10401a1d1504",
+      "to_change_id": "4c8348a4-b99d-46e1-a6a1-b909b73580ac",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "chosen: evidence per item is strong; Bryan approved",
+      "created_at": "2026-11-21T00:30:25.828254-08:00"
+    },
+    {
+      "id": 1364,
+      "from_node_id": 1312,
+      "to_node_id": 1313,
+      "from_change_id": "ca90057c-153c-475d-99f5-69a86fde433a",
+      "to_change_id": "4c8348a4-b99d-46e1-a6a1-b909b73580ac",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "rejected: done calls cite shipped commits, staging lag only affects still-valid calls",
+      "created_at": "2026-11-21T00:30:25.833527-08:00"
+    },
+    {
+      "id": 1365,
+      "from_node_id": 1313,
+      "to_node_id": 1314,
+      "from_change_id": "4c8348a4-b99d-46e1-a6a1-b909b73580ac",
+      "to_change_id": "663caf63-3259-4519-a125-106193702d41",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "implementation",
+      "created_at": "2026-11-21T00:30:25.838930-08:00"
+    },
+    {
+      "id": 1366,
+      "from_node_id": 1314,
+      "to_node_id": 1310,
+      "from_change_id": "663caf63-3259-4519-a125-106193702d41",
+      "to_change_id": "fce4ff31-6b22-4326-bc57-396ac8f5226b",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "triage findings feed the closes",
+      "created_at": "2026-11-21T00:30:25.844210-08:00"
+    },
+    {
+      "id": 1367,
+      "from_node_id": 1314,
+      "to_node_id": 1315,
+      "from_change_id": "663caf63-3259-4519-a125-106193702d41",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "result of closing",
+      "created_at": "2026-11-21T00:30:58.415983-08:00"
+    },
+    {
+      "id": 1368,
+      "from_node_id": 336,
+      "to_node_id": 1315,
+      "from_change_id": "276989d5-82be-40b2-8622-72c2d9da533d",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "goal's chainlink issue closed in #438 triage",
+      "created_at": "2026-11-21T00:30:58.420870-08:00"
+    },
+    {
+      "id": 1369,
+      "from_node_id": 289,
+      "to_node_id": 1315,
+      "from_change_id": "93fa035f-5780-4eaa-a05a-57893ab5b1ee",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "goal's chainlink issue closed in #438 triage",
+      "created_at": "2026-11-21T00:30:58.426043-08:00"
+    },
+    {
+      "id": 1370,
+      "from_node_id": 296,
+      "to_node_id": 1315,
+      "from_change_id": "ba9f4d5f-463e-41ed-bc4a-4e64679639c6",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "goal's chainlink issue closed in #438 triage",
+      "created_at": "2026-11-21T00:30:58.430942-08:00"
+    },
+    {
+      "id": 1371,
+      "from_node_id": 689,
+      "to_node_id": 1315,
+      "from_change_id": "085a098e-6f51-4a22-8817-ab4f698657a9",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "goal's chainlink issue closed in #438 triage",
+      "created_at": "2026-11-21T00:30:58.435662-08:00"
+    },
+    {
+      "id": 1372,
+      "from_node_id": 310,
+      "to_node_id": 1315,
+      "from_change_id": "7d72a4f1-9c9c-4e75-b111-0ee7cf85fdd7",
+      "to_change_id": "2dc97018-25a5-4409-8beb-5756577686e4",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "goal's chainlink issue closed in #438 triage",
+      "created_at": "2026-11-21T00:30:58.440909-08:00"
+    },
+    {
+      "id": 1373,
+      "from_node_id": 1316,
+      "to_node_id": 1317,
+      "from_change_id": "46222b8f-9934-4d91-a1f4-7c45fb221f8d",
+      "to_change_id": "72b4086b-e799-415e-ab5c-ed3f471e3f28",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Research deliverable",
+      "created_at": "2026-11-21T23:47:07.870570-08:00"
+    },
+    {
+      "id": 1374,
+      "from_node_id": 1316,
+      "to_node_id": 1318,
+      "from_change_id": "46222b8f-9934-4d91-a1f4-7c45fb221f8d",
+      "to_change_id": "5ca51a2f-e407-44fd-bbb0-d910d68994fa",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Option considered",
+      "created_at": "2026-11-22T00:13:24.665366-08:00"
+    },
+    {
+      "id": 1375,
+      "from_node_id": 1316,
+      "to_node_id": 1319,
+      "from_change_id": "46222b8f-9934-4d91-a1f4-7c45fb221f8d",
+      "to_change_id": "2b17f71b-e3c3-4649-9792-641cd2beaf82",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Option considered",
+      "created_at": "2026-11-22T00:13:24.672945-08:00"
+    },
+    {
+      "id": 1376,
+      "from_node_id": 1316,
+      "to_node_id": 1320,
+      "from_change_id": "46222b8f-9934-4d91-a1f4-7c45fb221f8d",
+      "to_change_id": "b4c72ac0-5856-4e39-b59f-958a205fc2cb",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Option considered",
+      "created_at": "2026-11-22T00:13:24.679806-08:00"
+    },
+    {
+      "id": 1377,
+      "from_node_id": 1320,
+      "to_node_id": 1321,
+      "from_change_id": "b4c72ac0-5856-4e39-b59f-958a205fc2cb",
+      "to_change_id": "b1194a06-fa68-47e7-946b-ea41c33dbc0e",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Chosen: least ceremony, Jira as single source of truth",
+      "created_at": "2026-11-22T00:13:42.725840-08:00"
+    },
+    {
+      "id": 1378,
+      "from_node_id": 1321,
+      "to_node_id": 1322,
+      "from_change_id": "b1194a06-fa68-47e7-946b-ea41c33dbc0e",
+      "to_change_id": "dcee6e4d-9e23-4588-bd08-d676a440310f",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Implements decision",
+      "created_at": "2026-11-22T00:13:47.731063-08:00"
+    },
+    {
+      "id": 1379,
+      "from_node_id": 1322,
+      "to_node_id": 1323,
+      "from_change_id": "dcee6e4d-9e23-4588-bd08-d676a440310f",
+      "to_change_id": "47f93dcf-af5f-47f0-8aa0-23b3c894da31",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Result",
+      "created_at": "2026-11-22T00:15:03.246890-08:00"
+    },
+    {
+      "id": 1380,
+      "from_node_id": 1323,
+      "to_node_id": 1324,
+      "from_change_id": "47f93dcf-af5f-47f0-8aa0-23b3c894da31",
+      "to_change_id": "1f940049-090a-4748-8aae-8cdc9789513e",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Follow-up decisions",
+      "created_at": "2026-11-24T16:41:08.746631-08:00"
+    },
+    {
+      "id": 1381,
+      "from_node_id": 1321,
+      "to_node_id": 1325,
+      "from_change_id": "b1194a06-fa68-47e7-946b-ea41c33dbc0e",
+      "to_change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Implements import step of slim plan",
+      "created_at": "2026-11-24T19:29:12.232993-08:00"
+    },
+    {
+      "id": 1382,
+      "from_node_id": 1325,
+      "to_node_id": 1326,
+      "from_change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "to_change_id": "1727cc16-14d6-4231-b128-231e19a99c08",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Result",
+      "created_at": "2026-11-24T19:35:06.270360-08:00"
+    },
+    {
+      "id": 1383,
+      "from_node_id": 1325,
+      "to_node_id": 1327,
+      "from_change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "to_change_id": "2afebbd8-f91e-453c-a1f4-262c8159c7c8",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Dry run result",
+      "created_at": "2026-11-25T13:01:00.079199-08:00"
+    },
+    {
+      "id": 1384,
+      "from_node_id": 1325,
+      "to_node_id": 1328,
+      "from_change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "to_change_id": "5338776f-b1db-410a-a958-1944007b635a",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Import run result",
+      "created_at": "2026-12-09T09:12:16.139316-08:00"
+    },
+    {
+      "id": 1385,
+      "from_node_id": 1325,
+      "to_node_id": 1329,
+      "from_change_id": "fd82ae65-e5f8-467e-93d9-10e46d451fdd",
+      "to_change_id": "c52f928b-6fbe-459c-bd5b-98cb37154948",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Cutover follows the verified import",
+      "created_at": "2026-12-09T19:52:16.451371-08:00"
     }
   ],
   "documents": [

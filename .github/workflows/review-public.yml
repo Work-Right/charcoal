@@ -68,6 +68,10 @@ jobs:
     # `pull_request_target`, which would have secrets, isn't worth its risk).
     # Comment runs do get secrets, so they're limited to "/" commands from
     # people with write access: anyone can comment on a public repo.
+    # Dependabot PRs are skipped: GitHub runs them with Dependabot's secrets,
+    # not Actions secrets, so ANTHROPIC_API_KEY is empty and the job fails
+    # (#74). A "/review" comment on one still works: comment runs get Actions
+    # secrets.
     # always(): run even though comment-gate is skipped for pull_request events.
     if: >-
       always() &&
@@ -75,6 +79,7 @@ jobs:
         (github.event_name == 'pull_request' &&
          github.event.pull_request.head.repo.full_name == github.repository &&
          github.event.pull_request.draft == false &&
+         github.event.pull_request.user.login != 'dependabot[bot]' &&
          (github.event.action != 'synchronize' || github.event.sender.type != 'Bot')) ||
         (github.event_name == 'issue_comment' &&
          needs.comment-gate.outputs.ok == 'true')

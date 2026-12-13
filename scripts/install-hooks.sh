@@ -5,8 +5,9 @@
 #   ./scripts/install-hooks.sh
 #
 # Hooks installed:
-#   pre-commit  — blocks main commits; runs format check; auto-exports
-#                 chainlink issues + deciduous graph; backs up DBs to S3
+#   pre-commit  — blocks main commits; runs format check; syncs the
+#                 deciduous graph (+ chainlink export on chainlink
+#                 projects); backs up DBs to S3
 #   pre-push    — blocks main pushes; runs lint + only the tests the push
 #                 affects (the full suite runs in CI — #367)
 #   pre-merge-commit — blocks merge commits on main
@@ -70,8 +71,10 @@ cat > "$HOOKS_DIR/pre-commit" << 'HOOK'
 # Rules:
 #   1. Block commits directly to main (use a feature branch + PR)
 #   2. Run language-specific format check on staged files
-#   3. Always: export chainlink issues + sync deciduous graph into the commit
-#   4. Always: upload both .db files to S3-compatible storage (if configured)
+#   3. Always: export chainlink issues (chainlink projects only) + sync
+#      deciduous graph into the commit
+#   4. Always: upload the .db files to S3-compatible storage (if configured):
+#      deciduous always, chainlink's issues.db only when the tracker is chainlink
 #
 # Bypass (emergency only): git commit --no-verify
 
@@ -97,6 +100,20 @@ _load_env() {
 }
 if [ -f "$REPO_ROOT/.env" ]; then
     _load_env "$REPO_ROOT/.env"
+fi
+
+# Which issue tracker this project uses: "tracker" in .project-template.json,
+# or chainlink when that file is missing (projects from before the setting).
+# A file python3 can't read gives "unknown", which skips the chainlink steps.
+_tracker() {
+    local cfg="$1/.project-template.json"
+    [ -f "$cfg" ] || { echo chainlink; return; }
+    python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tracker") or "chainlink")' "$cfg" 2>/dev/null \
+        || echo unknown
+}
+TRACKER="$(_tracker "$REPO_ROOT")"
+if [ "$TRACKER" = unknown ]; then
+    echo "⚠️  .project-template.json isn't readable JSON — skipping the chainlink steps"
 fi
 
 # ── 1. Block commits to main ─────────────────────────────────────────
@@ -272,8 +289,11 @@ except Exception:
 }
 
 # ── 3. Export chainlink issues ───────────────────────────────────────
-echo "📦 Pre-commit: exporting chainlink issues..."
-if (cd "$REPO_ROOT" && chainlink export --format json -o .chainlink/issues-export.json 2>/dev/null); then
+if [ "$TRACKER" != chainlink ]; then
+    : # Jira (or unknown) tracker: no chainlink export. Jira is the record.
+elif ! echo "📦 Pre-commit: exporting chainlink issues..."; then
+    :
+elif (cd "$REPO_ROOT" && chainlink export --format json -o .chainlink/issues-export.json 2>/dev/null); then
     # The export is a regenerated artifact and .gitignore lists it. It is
     # deliberately NOT committed (ADR 0005): the authoritative issue records
     # are .chainlink/issues.db, which step 5 below backs up to R2 on every
@@ -530,7 +550,9 @@ elif [ -n "$BACKUP_S3_BUCKET" ] && [ -n "$BACKUP_S3_ACCESS_KEY_ID" ] && [ -n "$B
         return $rc
     }
 
-    if _backup_db .chainlink/issues.db; then
+    # Jira projects stop backing up issues.db: Jira is the record, and the
+    # file left on disk after the move must not trip the shrink guard.
+    if [ "$TRACKER" = chainlink ] && _backup_db .chainlink/issues.db; then
         _upload_db .chainlink/issues.db issues issues || BACKUP_OK=false
     fi
 
