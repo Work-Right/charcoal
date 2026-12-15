@@ -30,6 +30,7 @@ regex-lite = "0.1"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+csv = "1"
 
 # Environment / config
 dotenvy = "0.15"

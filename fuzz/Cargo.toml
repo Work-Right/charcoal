@@ -19,3 +19,17 @@ path = "fuzz_targets/runpod_batch_response.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "systemone_response"
+path = "fuzz_targets/systemone_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import_csv"
+path = "fuzz_targets/import_csv.rs"
+test = false
+doc = false
+bench = false

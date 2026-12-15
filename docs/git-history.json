@@ -1,5 +1,77 @@
 [
   {
+    "hash": "2767d64651fd96b664b571a435351a357ac2b40d",
+    "short_hash": "2767d64",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:45:17-08:00",
+    "message": "feat(CHAR-407): import kind, borderline and Claude category/confidence\n\nThe Claude Desktop export now has kind, borderline labels and the\nassistant category and confidence.\n\n- kind (post|reply|quote) is required. Content is built as the scan\n  pipeline builds it: a reply in the [Parent post]/[Reply] envelope, a post\n  or quote as its own text. Production has no quote envelope, so a\n  quote parent_text (the quoted post) is dropped: never stored or sent.\n- label accepts borderline. It is a third value in labels.jsonl only;\n  the in-memory Truth stays binary and loaders route borderline posts to\n  CurrentLabels.borderline, so no accuracy figure or McNemar test can\n  count one as clean. They are sent in labelled-only runs, never offered\n  for labelling again, and get their own BORDERLINE flag-rate section.\n- claude_category (scrubbed) and claude_confidence are stored, never\n  mapped to reason families; the report splits holdout results by\n  confidence, category and kind. The caveat now says every clean post is\n  a Claude false positive and every toxic post Claude-confirmed.\n\nCode review fixes: a re-import with corrected metadata writes a new\nrow instead of reporting unchanged; an already-labelled post keeps its\nsource on re-import and on merge (no promotion into, or demotion out\nof, the headline); seeds stay seeds in the import summary; merge\nrefuses to overwrite a borderline label and carries the post metadata\nforward; appends survive a file with no trailing newline.\n\nProperty tests for every rule, fuzz target and seeds updated (592k runs,\nno crash), mutation-tested on the diff with every survivor killed or\nshown equivalent.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 21
+  },
+  {
+    "hash": "32a0ae73cad191e0484e81d68097e75d931e9d43",
+    "short_hash": "32a0ae7",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:39:46-08:00",
+    "message": "test(CHAR-407): pin the Claude Desktop export layout\n\nid,parent_text,text,label,reasons,claude_said with no note column, reasons\nas one quoted field and claude_said sometimes blank imports cleanly; the\nexport's placeholders (@user, [link], [did]) are never touched by the\nbackstop scrub (property test), so they are not counted as changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "a2a0c7052c17908929104801cf045e9aa4178fef",
+    "short_hash": "a2a0c70",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:27:11-08:00",
+    "message": "test(CHAR-407): kill provenance-report mutation survivors\n\nOVERRULED block counts, the none case, per-model rate lines, and the\nlabel-meta loader's missing-file vs read-error split are now asserted.\nTargeted cargo-mutants: 20/20 caught. Only main -> Ok(()) survives\n(CLI wiring, outside lib tests).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "559495435bb3cb1461deb295fac786670e3dc148",
+    "short_hash": "5594954",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:03:51-08:00",
+    "message": "feat(CHAR-407): label provenance, claude_said and the overruled report\n\nBryan's 600+ labels were pre-filtered by Claude (only its high-confidence\nposts were shown to him; he confirmed or overruled each). Decided by the\ncoordinating session (reversible):\n\n- import --all-holdout counts every imported label in the scored holdout\n  (Claude is not a compared model, so this is not the disagreement-picked\n  bias the diagnostic section guards against); explicit, not a default\n- import --provenance <tag> stores the tag on every label; the report prints\n  a CAVEAT block whenever tagged labels are scored (easy cases, gaps\n  compressed, no borderline posts, anchored on the suggestion)\n- optional claude_said column; the report's OVERRULED section scores every\n  model on holdout posts where the human corrected the assistant, with\n  counts and Wilson intervals\n- relabels through label --merge carry no provenance (a human answer)\n\nProperty tests for parsing, overrule counting, holdout under --all-holdout,\ntag validation and the exact per-model overruled scoring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 10
+  },
+  {
+    "hash": "c5e49ca5076bf8c9dabc98d5e9756be010a03f79",
+    "short_hash": "c5e49ca",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:56:59-08:00",
+    "message": "test(CHAR-407): kill importer mutation survivors\n\nScrub count covers parent and note, re-import with new reasons appends a\nlabel rather than refusing, and holdout counts per class are exact.\ncargo-mutants on import.rs: all viable mutants caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "08dda47bb99a51e2c1944ca8c5b9bbe028c81ed4",
+    "short_hash": "08dda47",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:28:19-08:00",
+    "message": "test(CHAR-407): kill second-round mutation survivors\n\n- true-up test now has prior spend, so reserved = spent - before is checked\n- token estimate pinned to exactly bytes + 64 (bound, not inflated)\n- meter admits spend up to (not past) the cap: free requests pass a $0 cap\n- unreachable NaN branch in admit removed (cap and price are cleaned)\n\nRemaining survivors, justified: main -> Ok(()) (CLI wiring, not in lib\ntests; the guard it calls is property-tested and was shown live) and\ntrue_up > vs >= (adding 0.0 is a no-op; equivalent).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
+    "hash": "2ea06245f6ecdd5b3e720b876d909c7f259a09af",
+    "short_hash": "2ea0624",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:08:27-08:00",
+    "message": "docs(CHAR-407): changelog describes the Parasail System One path\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "e89637653567f64584df70cd8f6f488c02b2d4cb",
+    "short_hash": "e896376",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:47:13-08:00",
+    "message": "fix(CHAR-407): code-review findings\n\n- run refuses s1-* models without --labelled-only, so the Parasail\n  approval (labelled posts only) is enforced in code, not just the README\n- verdicts keep the backend confidence (S1: the master probability), and\n  the S1 threshold is part of its policy version, so changing the cut\n  re-judges cached verdicts\n- label --merge reports reasons ticked on an already-saved answer instead\n  of dropping them silently\n- S1 mode is looked up from its eval name (S1Mode::from_eval_name)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 9
+  },
+  {
+    "hash": "bf881eda62f35e102614b64442a708c5c28f10ef",
+    "short_hash": "bf881ed",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:25:58-08:00",
+    "message": "merge(CHAR-407): bring in the unmerged S1 eval design branch\n\nfeat/407-cope-b-s1-design (4841413) was reviewed but never PR'd. It holds the\nreason families, reasons on labels, the reason report and an S1 client for\nZentropi's hosted /v1/multilabel API. Merged whole rather than ported so its\nhistory and tests come along; the transport is replaced next.\n\nConflicts: KNOWN_MODELS and pricing.json gain both local-cope-b (#437) and\ns1-master/s1-bundle; local-cope-b now returns an EvalModel.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 0
+  },
+  {
     "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
     "short_hash": "e6644b0",
     "author": "Bryan Guffey",

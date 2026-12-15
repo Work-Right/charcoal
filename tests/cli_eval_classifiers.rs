@@ -95,6 +95,7 @@ async fn a_full_round_runs_picks_merges_and_reports() {
         &data::load_current_labels(&labels_path, &pool)
             .unwrap()
             .answers,
+        &data::load_current_reasons(&labels_path, &pool).unwrap(),
         &pool,
     )
     .unwrap();

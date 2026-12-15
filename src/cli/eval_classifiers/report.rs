@@ -121,7 +121,7 @@ pub fn removed_labels_note(removed: usize) -> String {
     )
 }
 
-fn rate_cell(r: &Rate) -> String {
+pub(crate) fn rate_cell(r: &Rate) -> String {
     match (r.value(), r.wilson95()) {
         (Some(v), Some((lo, hi))) => {
             format!(
@@ -240,6 +240,16 @@ pub fn render(
     s
 }
 
+/// S1's cost column is the list price the harness meters it at, while the
+/// account is actually inside Zentropi's free tier (CHAR-407), so say so
+/// wherever it shows up.
+pub fn dev_pricing_note(models: &[&str]) -> String {
+    if !models.iter().any(|m| m.starts_with("s1-")) {
+        return String::new();
+    }
+    "note: s1-* cost is metered at Parasail's $0.01/M-token list price; the first 2T tokens are free, so the real bill is $0 for now\n".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +290,8 @@ mod tests {
                     latency_ms: 10 + i as u32,
                     input_chars: 400,
                     est_usd: 0.0,
+                    confidence: None,
+                    reasons: None,
                 };
                 (id, r)
             })

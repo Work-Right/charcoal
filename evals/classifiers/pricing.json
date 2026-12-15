@@ -1,5 +1,7 @@
 {
   "cope-b": { "usd_per_post": 0.00013 },
   "detoxify": { "usd_per_post": 0.0 },
-  "local-cope-b": { "usd_per_post": 0.0 }
+  "local-cope-b": { "usd_per_post": 0.0 },
+  "s1-master": { "usd_per_million_input_tokens": 0.01, "overhead_chars": 5400 },
+  "s1-bundle": { "usd_per_million_input_tokens": 0.01, "overhead_chars": 7200 }
 }

@@ -144,6 +144,22 @@ impl Budget {
         self.exhausted = true;
     }
 
+    /// Raise the recorded spend to a model's REAL metered spend when that
+    /// exceeds what was reserved for it, so later models get only the
+    /// headroom that really remains (Codex review, CHAR-407). Never lowers
+    /// spend. A non-finite figure fails closed: the budget is exhausted.
+    pub fn true_up(&mut self, reserved_usd: f64, actual_usd: f64) {
+        if !(reserved_usd.is_finite() && actual_usd.is_finite()) {
+            self.exhausted = true;
+            return;
+        }
+        let extra = actual_usd - reserved_usd;
+        // (`>=` would add 0.0 — same result; an equivalent mutant.)
+        if extra > 0.0 {
+            self.spent_usd += extra;
+        }
+    }
+
     /// Is there no headroom left at all? A paid model is refused once this is
     /// true, even for a call estimated at $0 (see [`Price::is_paid`]). A cap
     /// of $0 counts as exhausted from the start: it allows free models only.
@@ -418,5 +434,33 @@ mod tests {
         let price = &prices["cope-b"];
         assert_eq!(price.usd_per_post, Some(0.00013));
         assert_eq!(price.overhead_chars, 500);
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        // Invariant: true_up never lowers spend, raises it by exactly the
+        // overshoot of actual over reserved, and fails closed on NaN/inf.
+        #[test]
+        fn true_up_adds_only_the_overshoot(
+            pre in 0.0f64..1.0, reserved in 0.0f64..1.0, actual in 0.0f64..2.0, bad in any::<bool>(),
+        ) {
+            let mut b = Budget::new(1.0);
+            prop_assert!(b.try_spend(pre.min(1.0)));
+            let before = b.spent();
+            if bad {
+                b.true_up(reserved, f64::NAN);
+                prop_assert!(b.is_exhausted());
+                prop_assert_eq!(b.spent(), before);
+            } else {
+                b.true_up(reserved, actual);
+                let want = before + (actual - reserved).max(0.0);
+                prop_assert!((b.spent() - want).abs() < 1e-12);
+            }
+        }
     }
 }

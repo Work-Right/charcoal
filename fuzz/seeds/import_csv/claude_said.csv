@@ -1,0 +1,4 @@
+id,kind,text,label,claude_said
+a,post,fine,clean,toxic
+b,post,lol,toxic,TOXIC
+c,post,x,clean,unsure

@@ -20,6 +20,7 @@ use super::cache::{
 };
 use super::cost::{estimate_usd, price_for, Budget, Price};
 use super::data::FixtureRow;
+use super::reasons::ReasonSource;
 use crate::toxicity::classifier::{ItemOutcome, ToxicityClassifier};
 use crate::toxicity::cost_meter::CostCeilingExceeded;
 
@@ -68,9 +69,45 @@ pub struct RunStats {
     pub stopped_at_cap: bool,
 }
 
+/// A model as the run loop sees it: the classifier, plus — for S1's bundle —
+/// where to collect the reasons behind each verdict.
+pub struct EvalModel {
+    pub classifier: Arc<dyn ToxicityClassifier>,
+    pub reasons: Option<Arc<dyn ReasonSource>>,
+    /// The client's own spend meter, when it has one that reports real
+    /// usage (System One). After the model runs, the run's budget is trued
+    /// up to it, so the next model's cap reflects real spend.
+    pub meter: Option<Arc<super::system_one::RequestMeter>>,
+}
+
+impl From<Arc<dyn ToxicityClassifier>> for EvalModel {
+    fn from(classifier: Arc<dyn ToxicityClassifier>) -> Self {
+        Self {
+            classifier,
+            reasons: None,
+            meter: None,
+        }
+    }
+}
+
 pub async fn run_model(
     model: &str,
     classifier: &dyn ToxicityClassifier,
+    pool: &[FixtureRow],
+    dir: &Path,
+    price: &Price,
+    budget: &mut Budget,
+    timeout: Duration,
+) -> Result<RunStats> {
+    run_model_with_reasons(model, classifier, None, pool, dir, price, budget, timeout).await
+}
+
+/// [`run_model`], also saving each verdict's reasons when `reasons` is given.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_model_with_reasons(
+    model: &str,
+    classifier: &dyn ToxicityClassifier,
+    reasons: Option<&dyn ReasonSource>,
     pool: &[FixtureRow],
     dir: &Path,
     price: &Price,
@@ -192,9 +229,15 @@ pub async fn run_model(
                 for ((row, est), outcome) in chunk.iter().zip(&ests).zip(outcomes) {
                     records.push(match outcome {
                         ItemOutcome::Verdict(v) if v.model_id == who.model_id && v.policy_version == who.policy_version => {
-                            VerdictRecord::from_verdict(&row.id, model, &row.content, &v, *est)
+                            let mut rec = VerdictRecord::from_verdict(&row.id, model, &row.content, &v, *est);
+                            rec.reasons = reasons.and_then(|r| r.take_reasons(&row.content));
+                            rec
                         }
                         ItemOutcome::Verdict(v) => {
+                            // Drop any reasons for it: they belong to a verdict we refuse.
+                            if let Some(r) = reasons {
+                                let _ = r.take_reasons(&row.content);
+                            }
                             let detail = format!(
                                 "identity mismatch: backend reported {}/{}, deployment declares {}/{}",
                                 v.model_id, v.policy_version, who.model_id, who.policy_version
@@ -231,7 +274,7 @@ pub async fn run_model(
             }
             // The backend's REAL cost meter tripped: stop, record nothing for
             // this batch (it was refused, not judged).
-            Ok(Err(e)) if e.downcast_ref::<CostCeilingExceeded>().is_some() => {
+            Ok(Err(e)) if is_cap_stop(&e) => {
                 stats.stopped_at_cap = true;
                 break;
             }
@@ -283,6 +326,15 @@ pub async fn run_model(
     Ok(stats)
 }
 
+/// Did the backend refuse because a REAL spend meter tripped? Either the
+/// RunPod GPU-seconds meter or a System One request/spend cap. Both mean
+/// "stop this model", not "record an error for this post".
+fn is_cap_stop(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<CostCeilingExceeded>().is_some()
+        || e.downcast_ref::<super::system_one::SystemOneCapReached>()
+            .is_some()
+}
+
 /// May a call estimated at `usd` go ahead? The budget must cover it, AND a
 /// paid model gets nothing from an exhausted budget even when this call's
 /// estimate rounds to $0 — whether a model is paid comes from its configured
@@ -326,7 +378,7 @@ pub async fn run_models<B, R>(
     mut report: R,
 ) -> Result<()>
 where
-    B: FnMut(&str, f64) -> Result<Arc<dyn ToxicityClassifier>>,
+    B: FnMut(&str, f64) -> Result<EvalModel>,
     R: FnMut(&ModelOutcome),
 {
     let RunPlan {
@@ -347,7 +399,7 @@ where
     for name in names {
         // Refuse an unpriced model before building (or paying for) anything.
         let price = price_for(prices, name)?;
-        let classifier = match build(name, budget.committed()) {
+        let built = match build(name, budget.committed()) {
             Ok(c) => c,
             Err(e) => {
                 // A missing key skips that model, not the run.
@@ -358,7 +410,24 @@ where
                 continue;
             }
         };
-        match run_model(name, classifier.as_ref(), pool, dir, price, budget, timeout).await {
+        let reserved_before = budget.spent();
+        let result = run_model_with_reasons(
+            name,
+            built.classifier.as_ref(),
+            built.reasons.as_deref(),
+            pool,
+            dir,
+            price,
+            budget,
+            timeout,
+        )
+        .await;
+        // Whatever the outcome, record what the model REALLY spent if its
+        // meter knows, before the next model is sized from the budget.
+        if let Some(m) = &built.meter {
+            budget.true_up(budget.spent() - reserved_before, m.spent_usd());
+        }
+        match result {
             // Reaching the cap does NOT end the run: a later model may cost
             // nothing (Detoxify is local) (Codex fix 3). But it DOES end all
             // paid work: the budget holds only estimates, and if the stop came
@@ -419,6 +488,8 @@ mod tests {
         fail_on: Option<&'static str>,
         hang_on: Option<&'static str>,
         capped_on: Option<&'static str>,
+        /// The cap that trips at `capped_on` is System One's, not RunPod's.
+        system_one_cap: bool,
         policy: &'static str,
         reported_model: &'static str,
         probe_fails: bool,
@@ -434,6 +505,7 @@ mod tests {
                 fail_on: None,
                 hang_on: None,
                 capped_on: None,
+                system_one_cap: false,
                 policy: "p-1",
                 reported_model: "fake-1",
                 probe_fails: false,
@@ -450,6 +522,12 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
             if self.capped_on.is_some_and(|c| content.contains(c)) {
+                if self.system_one_cap {
+                    return Err(super::super::system_one::SystemOneCapReached {
+                        what: "test".into(),
+                    }
+                    .into());
+                }
                 return Err(CostCeilingExceeded {
                     est_cents: 100,
                     ceiling_cents: 100,
@@ -865,6 +943,36 @@ mod tests {
         assert_eq!(model.calls.load(Ordering::SeqCst), 2, "c was never sent");
     }
 
+    /// Requirement (CHAR-407): a System One client's request/spend cap stops
+    /// the model exactly like the RunPod meter: the refused post is not
+    /// recorded and nothing after it is sent.
+    #[tokio::test]
+    async fn a_system_one_cap_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = vec![row("a", "bad"), row("b", "capped"), row("c", "bad")];
+        let model = Fake {
+            capped_on: Some("capped"),
+            system_one_cap: true,
+            ..Fake::new()
+        };
+        let mut budget = Budget::new(1.0);
+        let s = run_model(
+            "m",
+            &model,
+            &pool,
+            dir.path(),
+            &Price::default(),
+            &mut budget,
+            T,
+        )
+        .await
+        .unwrap();
+        assert!(s.stopped_at_cap);
+        assert_eq!(s.judged, 1);
+        assert_eq!(model.calls.load(Ordering::SeqCst), 2, "c was never sent");
+        assert!(!load(dir.path(), "m").unwrap().contains_key("b"));
+    }
+
     /// Final review fix 1: a probe is a paid GPU wake-up. When every post is
     /// already answered there is nothing to pay for, so nothing is woken.
     #[tokio::test]
@@ -946,6 +1054,61 @@ mod tests {
         }
     }
 
+    /// Requirement (Codex review, CHAR-407): when a model's own meter saw
+    /// more real spend than the budget reserved for it, the NEXT model is
+    /// built with that real spend counted as committed, so the run's cap
+    /// still bounds the total.
+    #[tokio::test]
+    async fn the_next_model_is_sized_from_metered_spend() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = vec![row("a", "x")];
+        let prices: HashMap<String, Price> = [
+            ("z".into(), priced(0.01)),
+            ("a".into(), priced(0.01)),
+            ("b".into(), priced(0.01)),
+        ]
+        .into();
+        // z runs first so the budget already holds spend when a starts: the
+        // true-up must count only a's own reservation.
+        let names = vec!["z".to_string(), "a".to_string(), "b".to_string()];
+        let plan = RunPlan {
+            pool: &pool,
+            dir: dir.path(),
+            prices: &prices,
+            timeout: T,
+        };
+        let mut budget = Budget::new(1.0);
+        // Model a's meter really spent $0.40 against a $0.01 reservation.
+        let meter = Arc::new(crate::cli::eval_classifiers::system_one::RequestMeter::new(
+            10, 1.0, 1.0,
+        ));
+        meter.admit(400_000).unwrap();
+        let mut committed_for_b = None;
+        run_models(
+            &names,
+            &plan,
+            &mut budget,
+            |name, committed| {
+                let mut m = EvalModel::from(Arc::new(Fake::new()) as Arc<dyn ToxicityClassifier>);
+                if name == "a" {
+                    m.meter = Some(Arc::clone(&meter));
+                } else if name == "b" {
+                    committed_for_b = Some(committed);
+                }
+                Ok(m)
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let c = committed_for_b.unwrap();
+        // z's $0.01 plus a's real $0.40.
+        assert!(
+            (c - 0.41).abs() < 1e-9,
+            "b was sized from ${c}, not the real $0.41"
+        );
+    }
+
     /// Runs `names` through [`run_models`], building each from `models`.
     async fn run_all(
         names: &[&str],
@@ -973,7 +1136,7 @@ mod tests {
                     .find(|(n, _)| *n == name)
                     .map(|(_, m)| Arc::clone(m))
                     .with_context(|| format!("no fake for {name}"))?;
-                Ok(m as Arc<dyn ToxicityClassifier>)
+                Ok(EvalModel::from(m as Arc<dyn ToxicityClassifier>))
             },
             |o| {
                 seen.push(match o {
@@ -1666,7 +1829,7 @@ mod tests {
             |name, committed| {
                 given.push(committed);
                 let m = if name == "paid" { &paid } else { &free };
-                Ok(Arc::clone(m) as Arc<dyn ToxicityClassifier>)
+                Ok(EvalModel::from(Arc::clone(m) as Arc<dyn ToxicityClassifier>))
             },
             |_| {},
         )
@@ -1692,5 +1855,100 @@ mod tests {
             err.contains("identity mismatch") && err.contains("p-old"),
             "{err}"
         );
+    }
+
+    /// A fake S1: answers toxic and has reasons for every post it judged.
+    struct WithReasons {
+        given: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl ToxicityClassifier for WithReasons {
+        async fn classify(&self, content: &str) -> anyhow::Result<ClassifierVerdict> {
+            self.given.lock().unwrap().push(content.to_string());
+            Ok(ClassifierVerdict {
+                toxic_token: true,
+                confidence: 0.9,
+                latency_ms: 1,
+                model_id: "s1".into(),
+                policy_version: "v".into(),
+            })
+        }
+        fn name(&self) -> &'static str {
+            "s1"
+        }
+        fn model_id(&self) -> &'static str {
+            "s1"
+        }
+        fn policy_version(&self) -> &'static str {
+            "v"
+        }
+        fn threshold(&self) -> f32 {
+            0.0
+        }
+    }
+    impl crate::cli::eval_classifiers::reasons::ReasonSource for WithReasons {
+        fn take_reasons(
+            &self,
+            content: &str,
+        ) -> Option<crate::cli::eval_classifiers::reasons::ReasonSet> {
+            let fired = content.contains("threat");
+            Some(crate::cli::eval_classifiers::reasons::ReasonSet {
+                answers: [(
+                    "threat".to_string(),
+                    crate::cli::eval_classifiers::reasons::ReasonAnswer {
+                        fired,
+                        confidence: 0.8,
+                    },
+                )]
+                .into(),
+                complete: true,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn reasons_are_saved_with_each_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = vec![row("a", "a threat"), row("b", "fine")];
+        let m = WithReasons {
+            given: Default::default(),
+        };
+        let mut budget = Budget::new(1.0);
+        run_model_with_reasons(
+            "s1",
+            &m,
+            Some(&m),
+            &pool,
+            dir.path(),
+            &Price::default(),
+            &mut budget,
+            T,
+        )
+        .await
+        .unwrap();
+        let got = load(dir.path(), "s1").unwrap();
+        assert_eq!(got["a"].reasons.as_ref().unwrap().fired(), vec!["threat"]);
+        assert!(got["b"].reasons.as_ref().unwrap().fired().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_model_without_a_reason_source_saves_no_reasons() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = WithReasons {
+            given: Default::default(),
+        };
+        let mut budget = Budget::new(1.0);
+        run_model(
+            "s1",
+            &m,
+            &[row("a", "a threat")],
+            dir.path(),
+            &Price::default(),
+            &mut budget,
+            T,
+        )
+        .await
+        .unwrap();
+        assert!(load(dir.path(), "s1").unwrap()["a"].reasons.is_none());
     }
 }

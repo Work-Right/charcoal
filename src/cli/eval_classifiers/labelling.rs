@@ -17,7 +17,9 @@ use std::io::Write;
 use std::path::Path;
 
 use super::cache::VerdictRecord;
-use super::data::{load_current_labels, seed_ids, Answer, FixtureRow, Label, Source, Truth};
+use super::data::{
+    load_current_labels, seed_ids, Answer, FixtureRow, Label, LabelValue, Source, Truth,
+};
 use super::{content_hash, fnv1a};
 
 /// Salted so holdout membership is independent of the diagnostic sample.
@@ -94,6 +96,8 @@ struct ToLabel<'a> {
     source: Source,
     label: &'a str,
     note: &'a str,
+    /// #407: for toxic answers, tick any of the reason families.
+    reasons: &'a [&'a str],
 }
 
 /// The pool's present text, by id — what [`classify`] checks a row against.
@@ -203,10 +207,11 @@ fn read_answer<'a>(row: &'a serde_json::Value, at: &str) -> Result<Option<(&'a s
 /// The message names both halves of the way out, because someone who has
 /// ALREADY edited labels.jsonl lands here too while the old answer still sits
 /// in to-label.jsonl — telling them only "edit labels.jsonl" would loop.
-fn conflict_error(at: &str, saved: Truth) -> anyhow::Error {
-    let saved = match saved {
-        Truth::Toxic => "toxic",
-        Truth::Clean => "clean",
+fn conflict_error(at: &str, saved: impl Into<LabelValue>) -> anyhow::Error {
+    let saved = match saved.into() {
+        LabelValue::Toxic => "toxic",
+        LabelValue::Clean => "clean",
+        LabelValue::Borderline => "borderline",
     };
     anyhow::anyhow!(
         "{at}: that post is already in labels.jsonl as {saved}, but this row answers it differently. \
@@ -223,6 +228,7 @@ fn conflict_error(at: &str, saved: Truth) -> anyhow::Error {
 fn ensure_no_unmerged_answers(
     path: &Path,
     merged: &HashMap<String, Answer>,
+    saved_reasons: &HashMap<String, Vec<String>>,
     pool: &[FixtureRow],
 ) -> Result<()> {
     let pool_text = pool_text(pool);
@@ -242,7 +248,15 @@ fn ensure_no_unmerged_answers(
         let Some((id, answer)) = read_answer(&row, &at)? else {
             continue;
         };
-        match classify(id, Shown::of(&row), answer, &pool_text, merged) {
+        let reasons = read_reasons(&row, answer, &at)?;
+        let status = match classify(id, Shown::of(&row), answer, &pool_text, merged) {
+            // New reasons on a saved answer are unsaved work too.
+            RowStatus::AlreadyMergedSame if adds_reasons(&reasons, saved_reasons.get(id)) => {
+                RowStatus::Mergeable
+            }
+            other => other,
+        };
+        match status {
             RowStatus::NotMergeable | RowStatus::AlreadyMergedSame => {}
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
             RowStatus::Mergeable => bail!(
@@ -263,9 +277,10 @@ pub fn write_to_label(
     path: &Path,
     rows: &[(FixtureRow, Source)],
     merged: &HashMap<String, Answer>,
+    saved_reasons: &HashMap<String, Vec<String>>,
     pool: &[FixtureRow],
 ) -> Result<()> {
-    ensure_no_unmerged_answers(path, merged, pool)?;
+    ensure_no_unmerged_answers(path, merged, saved_reasons, pool)?;
     let mut f =
         std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
     for (r, source) in rows {
@@ -275,6 +290,7 @@ pub fn write_to_label(
             source: *source,
             label: "",
             note: "",
+            reasons: &[],
         };
         writeln!(f, "{}", serde_json::to_string(&line)?)?;
     }
@@ -305,6 +321,45 @@ pub fn skipped_note(skipped: usize) -> String {
     )
 }
 
+/// Does a row tick reasons the saved label for the same answer lacks? Then
+/// the row is new work even though its toxic/clean answer is already saved:
+/// `--merge` appends it (the newest label row wins) and `label` must not
+/// overwrite it. Order does not matter; an empty list adds nothing.
+fn adds_reasons(row: &[String], saved: Option<&Vec<String>>) -> bool {
+    if row.is_empty() {
+        return false;
+    }
+    let mut want = row.to_vec();
+    want.sort();
+    want.dedup();
+    let mut have = saved.cloned().unwrap_or_default();
+    have.sort();
+    have.dedup();
+    want != have
+}
+
+/// The `reasons` a row lists: absent or null means none. Only toxic answers
+/// may carry them, and every key must be a known family.
+fn read_reasons(row: &serde_json::Value, truth: Truth, at: &str) -> Result<Vec<String>> {
+    let keys: Vec<String> = match row.get("reasons") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(|s| s.trim().to_string())
+                    .with_context(|| format!("{at}: every reason must be text, e.g. \"mockery\""))
+            })
+            .collect::<Result<_>>()?,
+        Some(_) => bail!("{at}: reasons must be a list, e.g. [\"mockery\"]"),
+    };
+    if !keys.is_empty() && truth == Truth::Clean {
+        bail!("{at}: reasons are only for toxic posts — clear them or label the post toxic");
+    }
+    super::reasons::check_reason_keys(&keys).with_context(|| at.to_string())?;
+    Ok(keys)
+}
+
 pub fn merge_labels(
     to_label: &Path,
     labels_path: &Path,
@@ -314,11 +369,19 @@ pub fn merge_labels(
     // labelled": an answer for an edited post must be merged, not skipped
     // (Codex fix 2). The new row is appended and, being newest, wins. The
     // `label` guard is handed this same set, so [`classify`] sees the same.
-    let existing = load_current_labels(labels_path, pool)?.answers;
+    let current = load_current_labels(labels_path, pool)?;
+    let existing = current.answers;
+    // Borderline posts are answered too, just not toxic or clean (CHAR-407).
+    let borderline = current.borderline;
+    // Where each post came from (kind, assistant suggestion, provenance):
+    // facts about the post, carried onto any row merge appends for it.
+    let meta = crate::cli::eval_classifiers::data::load_current_label_meta(labels_path, pool)?;
     // Read from every row, stale ones included: the stale seed label is
     // exactly the one being replaced, and its provenance must carry over.
     let seeds = seed_ids(labels_path)?;
     let pool_text = pool_text(pool);
+    let saved_reasons =
+        crate::cli::eval_classifiers::data::load_current_reasons(labels_path, pool)?;
     let mut skipped = 0;
     let text = std::fs::read_to_string(to_label)
         .with_context(|| format!("reading {}", to_label.display()))?;
@@ -334,6 +397,8 @@ pub fn merge_labels(
         let Some((id, truth)) = read_answer(&row, &at)? else {
             continue;
         };
+        // Validated even for rows about to be skipped: a typo is worth reporting.
+        let reasons = read_reasons(&row, truth, &at)?;
         match classify(id, Shown::of(&row), truth, &pool_text, &existing) {
             // Skip and count, never stop: `label` may replace this file, so
             // stopping here would lock the two commands against each other
@@ -343,11 +408,21 @@ pub fn merge_labels(
                 skipped += 1;
                 continue;
             }
-            // Already saved; nothing to report.
-            RowStatus::AlreadyMergedSame => continue,
+            // Already saved, unless it ticks new reasons: then it is
+            // appended like a fresh answer, so the reasons are kept.
+            RowStatus::AlreadyMergedSame if !adds_reasons(&reasons, saved_reasons.get(id)) => {
+                continue
+            }
+            RowStatus::AlreadyMergedSame => {}
             // Refused before anything is appended, with the message `label`
             // gives: dropping the edit silently would lose it.
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
+            // A borderline label has no toxic/clean answer for `classify` to
+            // see, but it IS the saved answer: refuse like any other edit,
+            // or the borderline post would silently become scored truth.
+            RowStatus::Mergeable if borderline.contains(id) => {
+                return Err(conflict_error(&at, LabelValue::Borderline))
+            }
             RowStatus::Mergeable => {}
         }
         let pool_content = pool_text[id];
@@ -359,20 +434,36 @@ pub fn merge_labels(
         // disagreement-picked post into the headline rates. The one thing
         // carried over is seed provenance, taken from labels.jsonl itself
         // (never from to-label.jsonl, which a human edits): a relabelled
-        // seed stays out of the headline (Codex review #2, item 3).
+        // seed stays out of the headline (Codex review #2, item 3). Likewise
+        // a post that already has a current label keeps that label's source
+        // (CHAR-407): adding reasons to an imported --all-holdout post must
+        // not move it out of the headline, nor into it.
         let source = if seeds.contains(id) {
             Source::Seed
+        } else if let Some(a) = existing.get(id) {
+            a.source
         } else {
             source_for(id)
         };
+        let m = meta.get(id).cloned().unwrap_or_default();
         let label = Label {
             id: id.to_string(),
-            label: truth,
+            label: truth.into(),
             source,
             note,
             // The pool's text — checked equal to the shown text above when
             // the row carries it — is what this answer describes.
             content_hash: content_hash(pool_content),
+            reasons,
+            // Carried over, not cleared: they describe how the post was
+            // found, which a new answer does not change. Without this, a
+            // merge that only adds reasons would drop an imported post out
+            // of the provenance, OVERRULED and breakdown sections.
+            provenance: m.provenance,
+            claude_said: m.claude_said,
+            kind: m.kind,
+            claude_category: m.claude_category,
+            claude_confidence: m.claude_confidence,
         };
         // Even two agreeing answers are an error: the human should fix the
         // file rather than have the last one silently win on reload.
@@ -421,6 +512,8 @@ mod tests {
             latency_ms: 1,
             input_chars: 1,
             est_usd: 0.0,
+            confidence: None,
+            reasons: None,
         }
     }
     fn by_id(recs: Vec<VerdictRecord>) -> HashMap<String, VerdictRecord> {
@@ -437,6 +530,223 @@ mod tests {
             .map(|i| format!("o{i}"))
             .find(|id| !in_holdout(id))
             .unwrap()
+    }
+
+    /// Requirements (code review, CHAR-407), for a post the importer
+    /// labelled: (1) `--merge` adding reasons keeps the post's source, so
+    /// an --all-holdout post does not drop out of the headline when its id
+    /// hashes to diagnostic; (2) it carries the post's kind, provenance and
+    /// assistant fields onto the new row, so the report's provenance and
+    /// breakdown sections still see it; (3) a borderline post cannot be
+    /// silently turned into a toxic/clean answer by a merge.
+    #[test]
+    fn merge_respects_what_the_importer_recorded() {
+        use crate::cli::eval_classifiers::data::{load_current_label_meta, PostKind};
+        let dir = tempfile::tempdir().unwrap();
+        let o = other_id(); // hashes to diagnostic
+        let b = holdout_id();
+        let pool = vec![row(&o), row(&b)];
+        let labels = dir.path().join("labels.jsonl");
+        let line = |id: &str, label: &str| {
+            serde_json::json!({"id": id, "label": label, "source": "holdout",
+                "content_hash": content_hash(&format!("post {id}")), "kind": "reply",
+                "provenance": "claude-flagged", "claude_said": "toxic",
+                "claude_category": "Mockery", "claude_confidence": "medium"})
+            .to_string()
+        };
+        std::fs::write(
+            &labels,
+            format!("{}\n{}\n", line(&o, "toxic"), line(&b, "borderline")),
+        )
+        .unwrap();
+        let to_label = dir.path().join("to-label.jsonl");
+        std::fs::write(
+            &to_label,
+            format!(r#"{{"id":"{o}","content":"post {o}","label":"toxic","note":"sarcastic","reasons":["mockery"]}}"#),
+        )
+        .unwrap();
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        let cur = load_current_labels(&labels, &pool).unwrap();
+        assert_eq!(cur.answers[&o].source, Source::Holdout, "(1) source kept");
+        // The human's note is saved with the answer (a blank one is not:
+        // see the first row of the borderline attempt below).
+        let rows = std::fs::read_to_string(&labels).unwrap();
+        assert!(
+            rows.lines()
+                .last()
+                .unwrap()
+                .contains(r#""note":"sarcastic""#),
+            "{rows}"
+        );
+        let meta = load_current_label_meta(&labels, &pool).unwrap();
+        assert_eq!(meta[&o].kind, Some(PostKind::Reply), "(2) kind carried");
+        assert_eq!(meta[&o].claude_category.as_deref(), Some("Mockery"));
+        assert_eq!(meta[&o].claude_said, Some(Truth::Toxic));
+        assert_eq!(meta[&o].provenance.as_deref(), Some("claude-flagged"));
+
+        std::fs::write(
+            &to_label,
+            format!(r#"{{"id":"{b}","content":"post {b}","label":"clean","note":""}}"#),
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&labels).unwrap();
+        assert!(
+            !before.contains(r#""note":"""#),
+            "a blank note is not saved: {before}"
+        );
+        let err = format!("{:#}", merge_labels(&to_label, &labels, &pool).unwrap_err());
+        assert!(err.contains("as borderline"), "(3) {err}");
+        assert_eq!(std::fs::read_to_string(&labels).unwrap(), before);
+    }
+
+    /// Requirement (code review + Codex, CHAR-407): reasons ticked on a post
+    /// whose answer is already saved are kept, never dropped — `--merge`
+    /// appends them as a new label row, `label` refuses to overwrite them
+    /// first, and the newest row's reasons are what counts.
+    #[test]
+    fn new_reasons_on_a_saved_answer_are_merged_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let to_label = dir.path().join("to-label.jsonl");
+        let labels = dir.path().join("labels.jsonl");
+        let answer = |reasons: &str| {
+            format!(
+                r#"{{"id":"{h}","content":"post {h}","label":"toxic","note":"","reasons":{reasons}}}"#
+            )
+        };
+        std::fs::write(&to_label, answer("[]")).unwrap();
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+
+        std::fs::write(&to_label, answer(r#"["mockery"]"#)).unwrap();
+        let current =
+            |l: &Path| crate::cli::eval_classifiers::data::load_current_reasons(l, &pool).unwrap();
+        let answers = crate::cli::eval_classifiers::data::load_current_labels(&labels, &pool)
+            .unwrap()
+            .answers;
+        let err = write_to_label(&to_label, &[], &answers, &current(&labels), &pool).unwrap_err();
+        assert!(format!("{err:#}").contains("--merge"), "{err:#}");
+
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        assert_eq!(current(&labels)[&h], vec!["mockery".to_string()]);
+        // Same reasons again, any order: already saved, nothing appended.
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 0);
+    }
+
+    proptest::proptest! {
+        // Invariant: a row adds reasons exactly when it ticks at least one
+        // and its set differs from the saved set (order and repeats ignored).
+        #[test]
+        fn adds_reasons_compares_sets(
+            row in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "c"]), 0..4),
+            saved in proptest::option::of(proptest::collection::vec(proptest::sample::select(vec!["a", "b", "c"]), 0..4)),
+        ) {
+            let row: Vec<String> = row.into_iter().map(String::from).collect();
+            let saved: Option<Vec<String>> = saved.map(|v| v.into_iter().map(String::from).collect());
+            let set = |v: &[String]| v.iter().cloned().collect::<std::collections::BTreeSet<_>>();
+            let want = !row.is_empty() && set(&row) != set(saved.as_deref().unwrap_or(&[]));
+            proptest::prop_assert_eq!(adds_reasons(&row, saved.as_ref()), want);
+        }
+    }
+
+    #[test]
+    fn merge_saves_reasons_on_a_toxic_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let to_label = dir.path().join("to-label.jsonl");
+        let labels = dir.path().join("labels.jsonl");
+        std::fs::write(&to_label, format!(r#"{{"id":"{h}","content":"post {h}","label":"toxic","note":"","reasons":["mockery"]}}"#)).unwrap();
+        merge_labels(&to_label, &labels, &pool).unwrap();
+        let saved = std::fs::read_to_string(&labels).unwrap();
+        assert!(saved.contains(r#""reasons":["mockery"]"#), "{saved}");
+    }
+
+    #[test]
+    fn merge_refuses_bad_reasons_before_writing_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let labels = dir.path().join("labels.jsonl");
+        let to_label = dir.path().join("to-label.jsonl");
+        for (label, reasons, needle) in [
+            ("clean", r#"["threat"]"#, "only for toxic"),
+            ("toxic", r#"["rude"]"#, "rude"),
+            ("toxic", r#""threat""#, "must be a list"),
+        ] {
+            std::fs::write(&to_label, format!(r#"{{"id":"{h}","content":"post {h}","label":"{label}","note":"","reasons":{reasons}}}"#)).unwrap();
+            let err = format!("{:#}", merge_labels(&to_label, &labels, &pool).unwrap_err());
+            assert!(err.contains(needle) && err.contains("line 1"), "{err}");
+            assert!(!labels.exists(), "nothing written");
+        }
+    }
+
+    /// No reasons means no `reasons` key on the saved line, so older readers
+    /// and diffs of labels.jsonl stay unchanged.
+    #[test]
+    fn merge_omits_empty_reasons_from_the_saved_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let to_label = dir.path().join("to-label.jsonl");
+        let labels = dir.path().join("labels.jsonl");
+        std::fs::write(
+            &to_label,
+            format!(
+                r#"{{"id":"{h}","content":"post {h}","label":"toxic","note":"","reasons":[]}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        let saved = std::fs::read_to_string(&labels).unwrap();
+        assert!(!saved.contains("reasons"), "{saved}");
+    }
+
+    /// A bad reason is reported even on a row merge would skip, because a
+    /// typo is still a typo.
+    #[test]
+    fn merge_still_refuses_bad_reasons_on_rows_it_would_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let to_label = dir.path().join("to-label.jsonl");
+        let labels = dir.path().join("labels.jsonl");
+        // Already saved with the same answer: AlreadyMergedSame.
+        std::fs::write(
+            &labels,
+            format!(
+                r#"{{"id":"{h}","label":"toxic","source":"holdout","content_hash":"{}"}}"#,
+                content_hash(&format!("post {h}"))
+            ) + "\n",
+        )
+        .unwrap();
+        std::fs::write(&to_label, format!(r#"{{"id":"{h}","content":"post {h}","label":"toxic","note":"","reasons":["rude"]}}"#)).unwrap();
+        let err = format!("{:#}", merge_labels(&to_label, &labels, &pool).unwrap_err());
+        assert!(err.contains("rude") && err.contains("line 1"), "{err}");
+
+        // The post's text changed since it was shown: NotMergeable.
+        let fresh = dir.path().join("fresh-labels.jsonl");
+        std::fs::write(&to_label, format!(r#"{{"id":"{h}","content":"older text","label":"toxic","note":"","reasons":["rude"]}}"#)).unwrap();
+        let err = format!("{:#}", merge_labels(&to_label, &fresh, &pool).unwrap_err());
+        assert!(err.contains("rude") && err.contains("line 1"), "{err}");
+        assert!(!fresh.exists(), "nothing written");
+    }
+
+    #[test]
+    fn to_label_rows_offer_an_empty_reasons_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("to-label.jsonl");
+        write_to_label(
+            &p,
+            &[(row("a"), Source::Holdout)],
+            &HashMap::new(),
+            &HashMap::new(),
+            &[row("a")],
+        )
+        .unwrap();
+        assert!(std::fs::read_to_string(&p)
+            .unwrap()
+            .contains(r#""reasons":[]"#));
     }
 
     #[test]
@@ -515,6 +825,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout), (row(&o), Source::Diagnostic)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -554,7 +865,7 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
             },
             "unknown id"
         );
@@ -623,7 +934,7 @@ mod tests {
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
         assert_eq!(picked.len(), 1, "offered again");
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -657,7 +968,7 @@ mod tests {
         let cur = load_current_labels(&labels, &pool).unwrap();
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &seed_ids(&labels).unwrap());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -692,7 +1003,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let to_label = dir.path().join("to-label.jsonl");
-        write_to_label(&to_label, &picked, &HashMap::new(), &pool).unwrap();
+        write_to_label(&to_label, &picked, &HashMap::new(), &HashMap::new(), &pool).unwrap();
         let text = std::fs::read_to_string(&to_label).unwrap();
         assert!(
             !text.contains("holdout") && !text.contains("diagnostic"),
@@ -735,6 +1046,7 @@ mod tests {
             &to_label,
             &[(row(&other_id()), Source::Diagnostic)],
             &HashMap::new(),
+            &HashMap::new(),
             // h is in the pool with the text shown, so the answer can still
             // be merged: it must be protected (re-review I1, case c).
             &[row(&h), row(&other_id())],
@@ -762,6 +1074,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -773,6 +1086,7 @@ mod tests {
         write_to_label(
             &to_label,
             &[(row(&o), Source::Diagnostic)],
+            &HashMap::new(),
             &HashMap::new(),
             &pool,
         )
@@ -797,6 +1111,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -806,7 +1121,14 @@ mod tests {
         std::fs::write(&to_label, answered).unwrap();
         assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
         let merged = load_labels(&labels).unwrap();
-        write_to_label(&to_label, &[(row(&o), Source::Diagnostic)], &merged, &pool).unwrap();
+        write_to_label(
+            &to_label,
+            &[(row(&o), Source::Diagnostic)],
+            &merged,
+            &HashMap::new(),
+            &pool,
+        )
+        .unwrap();
         assert!(std::fs::read_to_string(&to_label).unwrap().contains(&o));
     }
 
@@ -832,6 +1154,7 @@ mod tests {
             &to_label,
             &[(row(&other_id()), Source::Diagnostic)],
             &merged,
+            &HashMap::new(),
             &[row(&h)],
         )
         .unwrap_err();
@@ -855,6 +1178,7 @@ mod tests {
         write_to_label(
             to_label,
             &[(row(h), Source::Holdout)],
+            &HashMap::new(),
             &HashMap::new(),
             pool,
         )
@@ -884,7 +1208,7 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
             },
             "merge runs, skipping h and counting it"
         );
@@ -892,7 +1216,7 @@ mod tests {
 
         let cur = load_current_labels(&labels, &pool).unwrap();
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         assert!(!std::fs::read_to_string(&to_label)
             .unwrap()
             .contains(&format!("\"{h}\"")));
@@ -919,7 +1243,7 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
             }
         );
         assert_eq!(
@@ -931,7 +1255,7 @@ mod tests {
         let cur = load_current_labels(&labels, &pool).unwrap();
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let text = std::fs::read_to_string(&to_label).unwrap();
         assert!(text.contains("new text"), "offered again: {text}");
     }
@@ -959,7 +1283,7 @@ mod tests {
             ];
         let cur = load_current_labels(&labels, &pool_b).unwrap();
         let picked = pick_for_labelling(&pool_b, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool_b).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool_b).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -979,7 +1303,7 @@ mod tests {
             merge_labels(&to_label, &labels, &pool_a).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
             }
         );
         assert_eq!(
@@ -990,7 +1314,7 @@ mod tests {
 
         // And `label` may replace the file: there is nothing it could save.
         let picked = pick_for_labelling(&pool_a, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool_a).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool_a).unwrap();
     }
 
     /// Re-review 3, I1: every classification, from one table. The pool has

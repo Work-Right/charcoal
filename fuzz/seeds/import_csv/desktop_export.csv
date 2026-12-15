@@ -1,0 +1,5 @@
+id,kind,parent_text,text,label,reasons,claude_said,claude_category,claude_confidence
+bg-0001,post,,"@user you are a clown [link]",toxic,"mockery,pile_on",toxic,Mockery,high
+bg-0002,reply,"@user said this about [did]","fair point, thanks @user",clean,,toxic,Hostile reply,medium
+bg-0003,quote,"the quoted post","wow, great take",borderline,,toxic,Sarcasm,
+bg-0004,reply,,"lol ok",toxic,,toxic,,low

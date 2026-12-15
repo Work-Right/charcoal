@@ -56,11 +56,35 @@ enum EvalAction {
         /// Last-resort per-batch timeout; must exceed the backends' own.
         #[arg(long, default_value_t = 600)]
         timeout_secs: u64,
+        /// Send only posts that have a current human label. Use when a model
+        /// is approved for labelled posts only (CHAR-407: Parasail).
+        #[arg(long)]
+        labelled_only: bool,
     },
     /// Write to-label.jsonl, or with --merge fold your answers into labels.jsonl.
     Label {
         #[arg(long)]
         merge: bool,
+    },
+    /// Import a hand-labelled CSV (id, kind, text, label; optional
+    /// parent_text, reasons, note, claude_said, claude_category,
+    /// claude_confidence) into pool.jsonl and labels.jsonl. kind is
+    /// post|reply|quote; label is toxic|clean|borderline.
+    Import {
+        /// The CSV file.
+        file: std::path::PathBuf,
+        /// Check the file and print what would be added, without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Count EVERY imported label in the scored holdout, not the
+        /// hash-chosen third. Only for labels not picked by looking at the
+        /// compared models' answers.
+        #[arg(long)]
+        all_holdout: bool,
+        /// Tag stored on each imported label; the report prints a caveat for
+        /// tagged labels (e.g. claude-flagged).
+        #[arg(long)]
+        provenance: Option<String>,
     },
     /// Print the comparison report.
     Report {
@@ -1127,7 +1151,7 @@ async fn main() -> Result<()> {
 
         Commands::EvalClassifiers { action, dir } => {
             use charcoal::cli::eval_classifiers::{
-                cache, cost, data, labelling, models, report, runner,
+                cache, cost, data, labelling, models, reason_report, report, runner,
             };
             let verdicts = dir.join("verdicts");
             let pool = data::load_pool(&dir.join("pool.jsonl"))?;
@@ -1137,8 +1161,22 @@ async fn main() -> Result<()> {
                     models: names,
                     cap_usd,
                     timeout_secs,
+                    labelled_only,
                 } => {
+                    models::check_labelled_only(&names, labelled_only)?;
                     let prices = cost::load_pricing(&dir.join("pricing.json"))?;
+                    let pool = if labelled_only {
+                        let labels = data::load_current_labels(&labels_path, &pool)?;
+                        let subset = data::labelled_subset(&pool, &labels);
+                        println!(
+                            "--labelled-only: sending {} of {} pool posts",
+                            subset.len(),
+                            pool.len()
+                        );
+                        subset
+                    } else {
+                        pool
+                    };
                     let mut budget = cost::Budget::new(cap_usd);
                     let plan = runner::RunPlan {
                         pool: &pool,
@@ -1199,26 +1237,94 @@ async fn main() -> Result<()> {
                         let labels = data::load_current_labels(&labels_path, &pool)?;
                         print!("{}", report::stale_labels_note(labels.stale));
                         print!("{}", report::removed_labels_note(labels.removed));
+                        // A borderline post is answered, just not toxic or
+                        // clean: never offer it for labelling again.
+                        let pickable = data::pickable(&pool, &labels);
                         let answers = labels.answers;
                         // Seed provenance lives only in labels.jsonl, so a
                         // stale seed is shown (and counted) as a seed.
                         let seeds = data::seed_ids(&labels_path)?;
                         let picked =
-                            labelling::pick_for_labelling(&pool, &per_model, &answers, &seeds);
-                        labelling::write_to_label(&to_label, &picked, &answers, &pool)?;
+                            labelling::pick_for_labelling(&pickable, &per_model, &answers, &seeds);
+                        let saved_reasons = data::load_current_reasons(&labels_path, &pool)?;
+                        labelling::write_to_label(
+                            &to_label,
+                            &picked,
+                            &answers,
+                            &saved_reasons,
+                            &pool,
+                        )?;
                         println!(
-                            "{} posts to label ({}) in {} — set label to toxic or clean, then run with --merge",
+                            "{} posts to label ({}) in {} — set label to toxic or clean (for toxic, optionally list reasons: personal_attack, identity_hate, mockery, threat, pile_on, bad_faith), then run with --merge",
                             picked.len(),
                             labelling::pick_summary(&picked),
                             to_label.display()
                         );
                     }
                 }
+                EvalAction::Import {
+                    file,
+                    dry_run,
+                    all_holdout,
+                    provenance,
+                } => {
+                    let opts = charcoal::cli::eval_classifiers::import::ImportOptions {
+                        all_holdout,
+                        provenance,
+                    };
+                    let (parsed, s) = charcoal::cli::eval_classifiers::import::import(
+                        &file, &dir, dry_run, &opts,
+                    )?;
+                    println!(
+                        "{}{} rows checked ({} toxic, {} clean, {} borderline); PII scrub changed {} row{}",
+                        if dry_run {
+                            "DRY RUN — nothing written. "
+                        } else {
+                            ""
+                        },
+                        parsed.rows.len(),
+                        s.toxic,
+                        s.clean,
+                        s.borderline,
+                        parsed.scrubbed_rows,
+                        if parsed.scrubbed_rows == 1 { "" } else { "s" }
+                    );
+                    {
+                        use charcoal::cli::eval_classifiers::data::PostKind;
+                        let count =
+                            |k: PostKind| parsed.rows.iter().filter(|r| r.kind == k).count();
+                        println!(
+                            "kinds: {} post, {} reply ({} without parent_text, sent alone), {} quote (quoted post not sent, as in production)",
+                            count(PostKind::Post),
+                            count(PostKind::Reply),
+                            parsed.replies_without_parent,
+                            count(PostKind::Quote)
+                        );
+                    }
+                    println!(
+                        "{} posts and {} labels {}; {} already imported unchanged",
+                        s.posts_added,
+                        s.labels_added,
+                        if dry_run { "would be added" } else { "added" },
+                        s.unchanged
+                    );
+                    println!(
+                        "new labels in the scored holdout: {} toxic, {} clean (the report needs 20 of each){}",
+                        s.holdout_toxic,
+                        s.holdout_clean,
+                        if all_holdout { " — --all-holdout" } else { "" }
+                    );
+                    println!(
+                        "rows where the label overrules claude_said: {}",
+                        s.overruled
+                    );
+                }
                 EvalAction::Report { baseline } => {
                     // Only labels for the post's present text are truth.
                     let labels = data::load_current_labels(&labels_path, &pool)?;
                     print!("{}", report::stale_labels_note(labels.stale));
                     print!("{}", report::removed_labels_note(labels.removed));
+                    let borderline = labels.borderline;
                     let answers = labels.answers;
                     let prices = cost::load_pricing(&dir.join("pricing.json"))?;
                     let mut loaded = Vec::new();
@@ -1236,6 +1342,38 @@ async fn main() -> Result<()> {
                             &baseline
                         )
                     );
+                    let names: Vec<&str> = loaded.iter().map(|(m, _)| m.as_str()).collect();
+                    print!("{}", report::dev_pricing_note(&names));
+                    let meta = data::load_current_label_meta(&labels_path, &pool)?;
+                    print!(
+                        "{}",
+                        charcoal::cli::eval_classifiers::provenance_report::render_provenance(
+                            &charcoal::cli::eval_classifiers::provenance_report::provenance_stats(
+                                &loaded, &answers, &meta
+                            )
+                        )
+                    );
+                    {
+                        use charcoal::cli::eval_classifiers::provenance_report as prov;
+                        print!(
+                            "{}",
+                            prov::render_borderline(
+                                borderline.len(),
+                                &prov::borderline_stats(&loaded, &borderline)
+                            )
+                        );
+                        print!("{}", prov::render_breakdowns(&loaded, &answers, &meta));
+                    }
+                    if let Some((_, recs)) = loaded.iter().find(|(m, _)| m == "s1-bundle") {
+                        let ticked = data::load_current_reasons(&labels_path, &pool)?;
+                        print!(
+                            "{}",
+                            reason_report::render_reasons(
+                                "s1-bundle",
+                                &reason_report::reason_stats(recs, &answers, &ticked)
+                            )
+                        );
+                    }
                 }
             }
         }

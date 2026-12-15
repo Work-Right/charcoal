@@ -181,3 +181,144 @@ the two lines with the same id.
 - Known limit: after CoPE-B, the next model's cap is the cap minus the
   *estimated* spend so far (real provider-reported usage arrives in Part B).
 - Verdicts live in `verdicts/` and are never committed (its `.gitignore`).
+
+## Importing a hand-labelled CSV (CHAR-407)
+
+Posts you label yourself in a spreadsheet go straight into the eval:
+
+```
+cargo run --features web -- eval-classifiers import my-labels.csv --dry-run   # check only
+cargo run --features web -- eval-classifiers import my-labels.csv
+```
+
+Columns, by name (any order, header case ignored): `id` (unique, any text,
+e.g. `bg-0001`), `kind` (`post`, `reply` or `quote`), `text` (the post),
+`label` (`toxic`, `clean` or `borderline`), and optionally `parent_text`,
+`reasons` (toxic rows only, one comma-separated field: `personal_attack`,
+`identity_hate`, `mockery`, `threat`, `pile_on`, `bad_faith`), `note`,
+`claude_said`, `claude_category` and `claude_confidence`.
+
+**What a model is sent follows the scan pipeline exactly**
+(`src/pipeline/scan_phases/gather.rs`):
+
+- `reply`: `parent_text` is the post replied to, and the model sees
+  `[Parent post]: …` / `[Reply]: …`. A reply with an empty `parent_text` is
+  sent as its own text, as production does when the parent cannot be fetched;
+  the summary counts these.
+- `quote`: `parent_text` is the QUOTED post. **Production has no quote
+  envelope**: it scores a quote as first-person commentary, its own text only.
+  So the quoted post is read and dropped (never stored, never sent), and the
+  eval measures what production would see. If production ever gains quote
+  context, quotes need re-importing with it.
+- `post`: its own text; a filled `parent_text` is an error.
+- `kind` is required, never guessed: guessing "reply" from a filled
+  `parent_text` would wrap a quote in an envelope production never builds.
+
+**`borderline`** rows are kept and sent to models, but they are never truth:
+they are left out of every accuracy figure and McNemar test. The report's
+BORDERLINE section shows how often each model flags them, which is where it
+draws its line. The labelling picker never offers them again.
+
+**Checks.** Every problem (an empty or repeated id, a bad `kind`, `label`,
+`claude_said` or `claude_confidence`, reasons on a clean or borderline row, an
+unknown reason, a parent on a `post`) is reported with its row number, and
+nothing is written until the whole file passes.
+
+- As a backstop, handles, DIDs, AT-URIs and bsky.app post links are replaced
+  with placeholders (the find-fixtures scrub) in everything kept: text, a
+  reply's parent, note and category. The export's own `@user`, `[link]` and
+  `[did]` are left alone. The summary says how many rows the scrub changed.
+- Labels get the usual hash-chosen source: about a third land in the scored
+  **holdout**, the rest are **diagnostic**. None are seeds. The summary
+  prints how many holdout labels of each class were added (the report needs
+  20 of each).
+- Running the same file again adds nothing. A row whose id is already in the
+  pool with different text, or already labelled differently (borderline
+  included), is refused.
+
+**Assistant columns.** `claude_said` (`toxic`, `clean` or blank) is the answer
+an assistant suggested before you decided. Where it differs from a toxic or
+clean `label`, you overruled it; the report scores every model on those posts
+separately (OVERRULED section, holdout only). `claude_category` (free text,
+scrubbed) and `claude_confidence` (`low`, `medium`, `high` or blank) are
+stored as they are, never mapped to reason families; the report splits the
+holdout results BY CLAUDE'S CONFIDENCE, BY CLAUDE'S CATEGORY (grouped ignoring
+case and spacing, top 12 shown) and BY KIND OF POST.
+
+**`--all-holdout`** counts every imported label in the scored holdout instead
+of the hash-chosen third. Use it only for labels that were NOT picked by
+looking at the compared models' answers (the diagnostic section exists for
+those). **`--provenance <tag>`** stores where the labels came from on each
+one; the report prints a CAVEAT block for scored labels with a tag.
+
+Bryan's first set (2026-12): Claude Desktop flagged posts as toxic (each with
+a category and a confidence) from accounts that draw many toxic replies, and
+Bryan judged each flag: correct (toxic), not toxic (clean) or borderline.
+Claude is not one of the compared models, so the set counts toward the
+headline:
+
+```
+cargo run --features web -- eval-classifiers import bryan.csv \
+  --all-holdout --provenance claude-flagged
+```
+
+The report's caveat for that tag: every clean post is a Claude false
+positive (a hard clean, not a random one), every toxic post is
+Claude-confirmed (likely the clearer cases, so toxic accuracy runs high),
+posts Claude did not flag are absent, and answers are anchored on Claude's
+flag. Decided by the CHAR-407 coordinating session, 2026-12-15; reversible by
+re-importing without `--all-holdout`.
+
+## CoPE-B-S1 and reasons (#407)
+
+Two more models run Zentropi's CoPE-B-S1 on Parasail, through the System One
+API (`src/cli/eval_classifiers/system_one.rs`, the client Jev and Clef will
+reuse for #404 Part B). Set `PARASAIL_API_KEY` (1Password: `apikeys/parasail`,
+a **Full access** key; a read-only key gets 403 "inference not allowed"):
+
+```
+PARASAIL_API_KEY="$(op read op://apikeys/parasail/credential)" \
+  cargo run --features web -- eval-classifiers run --labelled-only --models s1-master,s1-bundle,local-cope-b
+```
+
+Each post is one request; every question is a `noul` question whose answer is
+the probability that the post meets that policy. 0.5 or more counts as yes.
+
+**Cost.** S1's first two trillion tokens are free (Zentropi, 2026-11-04), but
+the harness cannot see a free tier, so it meters S1 as billed at $0.01 per
+million tokens. A client-side meter reserves every attempt, retries included,
+before sending it, and stops the model at the run's `--cap` or at 5,000
+requests, whichever comes first. A 600-post pool costs well under a cent.
+
+**Privacy.** Only labelled pool posts go to Parasail; Bryan approved Parasail
+for this eval (2026-12-15). `run` refuses an S1 model without
+`--labelled-only`, which sends a run's models only the posts that have a
+current label.
+
+- `s1-master` asks only your master policy (`gpu/cope-b-runpod/policy.txt`).
+- `s1-bundle` asks the master policy plus six reason policies in one request.
+  The master alone decides toxic or clean; the reasons only explain.
+
+Compare `s1-bundle` with `s1-master` in the report to see whether bundling hurts.
+
+**Ticking reasons.** In `to-label.jsonl`, a toxic post may list the reasons
+that apply: `"reasons": ["mockery", "threat"]`. Valid reasons are
+`personal_attack`, `identity_hate`, `mockery`, `threat`, `pile_on`, and
+`bad_faith`. Reasons on a clean post, or an unknown name, stop `--merge`
+before anything is saved. To add reasons to a post that is already in
+`labels.jsonl`, tick them on its row and run `--merge`: it appends a new line
+with the reasons (the newest line wins), and `label` will not overwrite the
+file until you have merged.
+
+**Editing a reason policy.** The policies live in `evals/classifiers/reasons/`.
+Editing one changes `s1-bundle`'s policy version, so the next run re-asks every
+post for `s1-bundle` only. `s1-master` answers are reused.
+
+**The REASONS section** of the report (holdout only):
+- flagged with no reason: a high count means a family is missing or too narrow;
+- clean calls where a reason still fired: a high count means a reason policy is too broad;
+- top reason is one you ticked, and per family how often it fired when you did and did not tick it.
+  These figures use only posts S1 flagged that you labelled toxic with ticked reasons: reasons
+  explain flags, and a post S1 missed is a master miss already scored in the headline. A flag
+  where no reason fired counts as a miss.
+  A family with fewer than 10 ticked posts shows "too few examples".
