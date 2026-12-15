@@ -248,6 +248,16 @@ pub fn load_current_labels(path: &Path, pool: &[FixtureRow]) -> Result<CurrentLa
     })
 }
 
+/// The pool posts that have a current human label, in pool order. Used by
+/// `run --labelled-only` so a third-party model is sent only the posts its
+/// use was approved for (CHAR-407: Parasail gets labelled posts only).
+pub fn labelled_subset(pool: &[FixtureRow], labels: &CurrentLabels) -> Vec<FixtureRow> {
+    pool.iter()
+        .filter(|r| labels.answers.contains_key(&r.id))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,5 +557,44 @@ mod tests {
         assert!(load_labels(Path::new("/nonexistent/labels.jsonl"))
             .unwrap()
             .is_empty());
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn row(id: &str) -> FixtureRow {
+        serde_json::from_value(serde_json::json!({"id": id, "content": format!("post {id}")}))
+            .unwrap()
+    }
+
+    proptest! {
+        // Invariant: `labelled_subset` keeps exactly the pool posts that have
+        // a current label, in pool order, and never invents a post — so a
+        // labelled-only run can never send an unlabelled post.
+        #[test]
+        fn labelled_subset_is_exactly_the_labelled_posts(
+            ids in prop::collection::btree_set("[a-z]{1,4}", 0..30),
+            labelled in prop::collection::vec(any::<bool>(), 30),
+            stray in prop::collection::btree_set("[0-9]{1,3}", 0..5),
+        ) {
+            let pool: Vec<FixtureRow> = ids.iter().map(|i| row(i)).collect();
+            let mut answers = HashMap::new();
+            for (r, l) in pool.iter().zip(&labelled) {
+                if *l {
+                    answers.insert(r.id.clone(), Answer { truth: Truth::Clean, source: Source::Seed });
+                }
+            }
+            // Labels for posts no longer in the pool must not add anything.
+            for s in &stray {
+                answers.insert(s.clone(), Answer { truth: Truth::Toxic, source: Source::Holdout });
+            }
+            let labels = CurrentLabels { answers, stale: 0, removed: 0 };
+            let got: Vec<String> = labelled_subset(&pool, &labels).into_iter().map(|r| r.id).collect();
+            let want: Vec<String> = pool.iter().zip(&labelled).filter(|(_, l)| **l).map(|(r, _)| r.id.clone()).collect();
+            prop_assert_eq!(got, want);
+        }
     }
 }

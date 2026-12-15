@@ -56,6 +56,10 @@ enum EvalAction {
         /// Last-resort per-batch timeout; must exceed the backends' own.
         #[arg(long, default_value_t = 600)]
         timeout_secs: u64,
+        /// Send only posts that have a current human label. Use when a model
+        /// is approved for labelled posts only (CHAR-407: Parasail).
+        #[arg(long)]
+        labelled_only: bool,
     },
     /// Write to-label.jsonl, or with --merge fold your answers into labels.jsonl.
     Label {
@@ -1137,8 +1141,21 @@ async fn main() -> Result<()> {
                     models: names,
                     cap_usd,
                     timeout_secs,
+                    labelled_only,
                 } => {
                     let prices = cost::load_pricing(&dir.join("pricing.json"))?;
+                    let pool = if labelled_only {
+                        let labels = data::load_current_labels(&labels_path, &pool)?;
+                        let subset = data::labelled_subset(&pool, &labels);
+                        println!(
+                            "--labelled-only: sending {} of {} pool posts",
+                            subset.len(),
+                            pool.len()
+                        );
+                        subset
+                    } else {
+                        pool
+                    };
                     let mut budget = cost::Budget::new(cap_usd);
                     let plan = runner::RunPlan {
                         pool: &pool,
