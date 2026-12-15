@@ -57,8 +57,8 @@ pub fn check_labelled_only(names: &[String], labelled_only: bool) -> Result<()> 
         .collect();
     if !third_party.is_empty() {
         bail!(
-            "{} send posts to an outside service approved for labelled posts only; \
-             add --labelled-only",
+            "these models send posts to an outside service approved for labelled \
+             posts only: {}; add --labelled-only",
             third_party.join(", ")
         );
     }

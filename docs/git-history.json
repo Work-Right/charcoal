@@ -1,5 +1,13 @@
 [
   {
+    "hash": "e89637653567f64584df70cd8f6f488c02b2d4cb",
+    "short_hash": "e896376",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:47:13-08:00",
+    "message": "fix(CHAR-407): code-review findings\n\n- run refuses s1-* models without --labelled-only, so the Parasail\n  approval (labelled posts only) is enforced in code, not just the README\n- verdicts keep the backend confidence (S1: the master probability), and\n  the S1 threshold is part of its policy version, so changing the cut\n  re-judges cached verdicts\n- label --merge reports reasons ticked on an already-saved answer instead\n  of dropping them silently\n- S1 mode is looked up from its eval name (S1Mode::from_eval_name)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 9
+  },
+  {
     "hash": "bf881eda62f35e102614b64442a708c5c28f10ef",
     "short_hash": "bf881ed",
     "author": "Bryan Guffey",

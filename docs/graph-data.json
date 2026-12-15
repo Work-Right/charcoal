@@ -14794,6 +14794,28 @@
       "created_at": "2026-12-15T12:26:14.557363-08:00",
       "updated_at": "2026-12-15T12:26:14.557363-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"bf881ed\",\"confidence\":80,\"files\":[\"src/cli/eval_classifiers/system_one.rs\",\"src/cli/eval_classifiers/s1.rs\"]}"
+    },
+    {
+      "id": 1355,
+      "change_id": "8e082f23-e82a-4dd9-b406-cfaf2b5f206e",
+      "node_type": "outcome",
+      "title": "System One client + S1 on Parasail + labelled-only guard built; live run on 10 labelled seed posts: s1-master/s1-bundle/local-cope-b all 10/10, 0 errors, ~$0.0003 metered",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T12:48:00.607989-08:00",
+      "updated_at": "2026-12-15T12:48:00.607989-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"e896376\",\"confidence\":85}"
+    },
+    {
+      "id": 1356,
+      "change_id": "45c2452a-cf5a-4ce9-b090-372680f8b081",
+      "node_type": "observation",
+      "title": "Labelled pool is only 10 seed labels (0 holdout); report cannot score; S1 reasons fire broadly (3-5 families per toxic post, bad_faith on 4/5)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T12:48:00.703022-08:00",
+      "updated_at": "2026-12-15T12:48:00.703022-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"confidence\":90}"
     }
   ],
   "edges": [
@@ -30207,6 +30229,28 @@
       "weight": 1.0,
       "rationale": "implementation",
       "created_at": "2026-12-15T12:26:19.189545-08:00"
+    },
+    {
+      "id": 1412,
+      "from_node_id": 1354,
+      "to_node_id": 1355,
+      "from_change_id": "65dcc07e-4a2e-4a8e-be98-2e142a9a8262",
+      "to_change_id": "8e082f23-e82a-4dd9-b406-cfaf2b5f206e",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "result",
+      "created_at": "2026-12-15T12:48:02.236117-08:00"
+    },
+    {
+      "id": 1413,
+      "from_node_id": 1350,
+      "to_node_id": 1356,
+      "from_change_id": "adc71727-d9f9-48f9-8e14-39fae3af8fb6",
+      "to_change_id": "45c2452a-cf5a-4ce9-b090-372680f8b081",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "finding during run",
+      "created_at": "2026-12-15T12:48:02.277819-08:00"
     }
   ],
   "documents": [

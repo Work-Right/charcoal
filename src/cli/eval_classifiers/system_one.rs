@@ -646,6 +646,17 @@ mod props {
             prop_assert_eq!(is_retryable(status), status == 429 || status >= 500);
         }
 
+        // Invariant: with distinct, well-formed questions, a set is valid
+        // exactly when it has 1..=26 of them (System One's limit).
+        #[test]
+        fn the_question_limit_is_26(n in 0usize..40) {
+            let qs: Vec<NoulQuestion> = (0..n).map(|i| NoulQuestion {
+                name: format!("q{i}"),
+                instructions: "q".into(),
+            }).collect();
+            prop_assert_eq!(validate_questions(&qs).is_ok(), (1..=MAX_QUESTIONS).contains(&n));
+        }
+
         // Invariant: a question set is valid exactly when it has 1..=26
         // questions with distinct, non-blank names and non-blank instructions.
         #[test]

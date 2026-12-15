@@ -426,6 +426,10 @@ mod tests {
             .mount(&server)
             .await;
         let c = client(&server, S1Mode::Bundle).await;
+        // The identity the cache and report file it under.
+        assert_eq!(c.name(), "s1-bundle");
+        assert_eq!(c.model_id(), S1_MODEL_ID);
+        assert_eq!(c.threshold(), 0.5);
         let v = c.classify("lol ok sweetie").await.unwrap();
         assert!(v.toxic_token);
         assert_eq!(v.model_id, S1_MODEL_ID);
