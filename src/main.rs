@@ -1207,10 +1207,6 @@ async fn main() -> Result<()> {
                             labels_path.display()
                         );
                         print!("{}", labelling::skipped_note(out.skipped));
-                        print!(
-                            "{}",
-                            labelling::reasons_not_saved_note(out.reasons_not_saved)
-                        );
                     } else {
                         let per_model: Vec<_> = models::KNOWN_MODELS
                             .iter()
@@ -1227,7 +1223,14 @@ async fn main() -> Result<()> {
                         let seeds = data::seed_ids(&labels_path)?;
                         let picked =
                             labelling::pick_for_labelling(&pool, &per_model, &answers, &seeds);
-                        labelling::write_to_label(&to_label, &picked, &answers, &pool)?;
+                        let saved_reasons = data::load_current_reasons(&labels_path, &pool)?;
+                        labelling::write_to_label(
+                            &to_label,
+                            &picked,
+                            &answers,
+                            &saved_reasons,
+                            &pool,
+                        )?;
                         println!(
                             "{} posts to label ({}) in {} — set label to toxic or clean (for toxic, optionally list reasons: personal_attack, identity_hate, mockery, threat, pile_on, bad_faith), then run with --merge",
                             picked.len(),

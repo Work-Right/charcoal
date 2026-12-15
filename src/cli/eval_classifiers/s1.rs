@@ -211,10 +211,6 @@ impl S1Client {
             reasons: Mutex::new(HashMap::new()),
         })
     }
-
-    pub fn transport(&self) -> &SystemOneClient {
-        &self.transport
-    }
 }
 
 #[async_trait::async_trait]

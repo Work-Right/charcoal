@@ -74,6 +74,10 @@ pub struct RunStats {
 pub struct EvalModel {
     pub classifier: Arc<dyn ToxicityClassifier>,
     pub reasons: Option<Arc<dyn ReasonSource>>,
+    /// The client's own spend meter, when it has one that reports real
+    /// usage (System One). After the model runs, the run's budget is trued
+    /// up to it, so the next model's cap reflects real spend.
+    pub meter: Option<Arc<super::system_one::RequestMeter>>,
 }
 
 impl From<Arc<dyn ToxicityClassifier>> for EvalModel {
@@ -81,6 +85,7 @@ impl From<Arc<dyn ToxicityClassifier>> for EvalModel {
         Self {
             classifier,
             reasons: None,
+            meter: None,
         }
     }
 }
@@ -405,7 +410,8 @@ where
                 continue;
             }
         };
-        match run_model_with_reasons(
+        let reserved_before = budget.spent();
+        let result = run_model_with_reasons(
             name,
             built.classifier.as_ref(),
             built.reasons.as_deref(),
@@ -415,8 +421,13 @@ where
             budget,
             timeout,
         )
-        .await
-        {
+        .await;
+        // Whatever the outcome, record what the model REALLY spent if its
+        // meter knows, before the next model is sized from the budget.
+        if let Some(m) = &built.meter {
+            budget.true_up(budget.spent() - reserved_before, m.spent_usd());
+        }
+        match result {
             // Reaching the cap does NOT end the run: a later model may cost
             // nothing (Detoxify is local) (Codex fix 3). But it DOES end all
             // paid work: the budget holds only estimates, and if the stop came
@@ -1041,6 +1052,54 @@ mod tests {
             usd_per_million_input_tokens: None,
             overhead_chars: 0,
         }
+    }
+
+    /// Requirement (Codex review, CHAR-407): when a model's own meter saw
+    /// more real spend than the budget reserved for it, the NEXT model is
+    /// built with that real spend counted as committed, so the run's cap
+    /// still bounds the total.
+    #[tokio::test]
+    async fn the_next_model_is_sized_from_metered_spend() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = vec![row("a", "x")];
+        let prices: HashMap<String, Price> =
+            [("a".into(), priced(0.01)), ("b".into(), priced(0.01))].into();
+        let names = vec!["a".to_string(), "b".to_string()];
+        let plan = RunPlan {
+            pool: &pool,
+            dir: dir.path(),
+            prices: &prices,
+            timeout: T,
+        };
+        let mut budget = Budget::new(1.0);
+        // Model a's meter really spent $0.40 against a $0.01 reservation.
+        let meter = Arc::new(crate::cli::eval_classifiers::system_one::RequestMeter::new(
+            10, 1.0, 1.0,
+        ));
+        meter.admit(400_000).unwrap();
+        let mut committed_for_b = None;
+        run_models(
+            &names,
+            &plan,
+            &mut budget,
+            |name, committed| {
+                let mut m = EvalModel::from(Arc::new(Fake::new()) as Arc<dyn ToxicityClassifier>);
+                if name == "a" {
+                    m.meter = Some(Arc::clone(&meter));
+                } else {
+                    committed_for_b = Some(committed);
+                }
+                Ok(m)
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let c = committed_for_b.unwrap();
+        assert!(
+            (c - 0.40).abs() < 1e-9,
+            "b was sized from ${c}, not the real $0.40"
+        );
     }
 
     /// Runs `names` through [`run_models`], building each from `models`.

@@ -147,12 +147,13 @@ pub fn build_eval_model(name: &str, cap_usd: f64) -> Result<EvalModel> {
                 PARASAIL_SYSTEMONE_URL.to_string(),
                 key,
                 S1_MODEL_ID.to_string(),
-                meter,
+                meter.clone(),
             )?;
             let client = Arc::new(S1Client::new(transport, mode)?);
             Ok(EvalModel {
                 classifier: client.clone(),
                 reasons: Some(client),
+                meter: Some(meter),
             })
         }
         other => bail!(

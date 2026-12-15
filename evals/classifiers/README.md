@@ -219,7 +219,9 @@ that apply: `"reasons": ["mockery", "threat"]`. Valid reasons are
 `personal_attack`, `identity_hate`, `mockery`, `threat`, `pile_on`, and
 `bad_faith`. Reasons on a clean post, or an unknown name, stop `--merge`
 before anything is saved. To add reasons to a post that is already in
-`labels.jsonl`, edit that line directly (`--merge` skips answers it already has).
+`labels.jsonl`, tick them on its row and run `--merge`: it appends a new line
+with the reasons (the newest line wins), and `label` will not overwrite the
+file until you have merged.
 
 **Editing a reason policy.** The policies live in `evals/classifiers/reasons/`.
 Editing one changes `s1-bundle`'s policy version, so the next run re-asks every

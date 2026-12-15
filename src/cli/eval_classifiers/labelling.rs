@@ -225,6 +225,7 @@ fn conflict_error(at: &str, saved: Truth) -> anyhow::Error {
 fn ensure_no_unmerged_answers(
     path: &Path,
     merged: &HashMap<String, Answer>,
+    saved_reasons: &HashMap<String, Vec<String>>,
     pool: &[FixtureRow],
 ) -> Result<()> {
     let pool_text = pool_text(pool);
@@ -244,7 +245,15 @@ fn ensure_no_unmerged_answers(
         let Some((id, answer)) = read_answer(&row, &at)? else {
             continue;
         };
-        match classify(id, Shown::of(&row), answer, &pool_text, merged) {
+        let reasons = read_reasons(&row, answer, &at)?;
+        let status = match classify(id, Shown::of(&row), answer, &pool_text, merged) {
+            // New reasons on a saved answer are unsaved work too.
+            RowStatus::AlreadyMergedSame if adds_reasons(&reasons, saved_reasons.get(id)) => {
+                RowStatus::Mergeable
+            }
+            other => other,
+        };
+        match status {
             RowStatus::NotMergeable | RowStatus::AlreadyMergedSame => {}
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
             RowStatus::Mergeable => bail!(
@@ -265,9 +274,10 @@ pub fn write_to_label(
     path: &Path,
     rows: &[(FixtureRow, Source)],
     merged: &HashMap<String, Answer>,
+    saved_reasons: &HashMap<String, Vec<String>>,
     pool: &[FixtureRow],
 ) -> Result<()> {
-    ensure_no_unmerged_answers(path, merged, pool)?;
+    ensure_no_unmerged_answers(path, merged, saved_reasons, pool)?;
     let mut f =
         std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?;
     for (r, source) in rows {
@@ -292,10 +302,6 @@ pub struct MergeOutcome {
     /// Answers left out as [`RowStatus::NotMergeable`]: the post left the
     /// pool, or its text is not the text it was answered on.
     pub skipped: usize,
-    /// Rows whose answer is already saved but which tick reasons the saved
-    /// label does not have. Merge does not change a saved label, so these
-    /// reasons are not saved; the note says how to add them.
-    pub reasons_not_saved: usize,
 }
 
 /// The line `--merge` prints about skipped answers, or "" when none were.
@@ -312,15 +318,21 @@ pub fn skipped_note(skipped: usize) -> String {
     )
 }
 
-/// The line `--merge` prints about reasons it could not save, or "".
-pub fn reasons_not_saved_note(n: usize) -> String {
-    if n == 0 {
-        return String::new();
+/// Does a row tick reasons the saved label for the same answer lacks? Then
+/// the row is new work even though its toxic/clean answer is already saved:
+/// `--merge` appends it (the newest label row wins) and `label` must not
+/// overwrite it. Order does not matter; an empty list adds nothing.
+fn adds_reasons(row: &[String], saved: Option<&Vec<String>>) -> bool {
+    if row.is_empty() {
+        return false;
     }
-    format!(
-        "{n} answer{} already saved without the reasons you ticked — reasons not saved; add them to that post's line in labels.jsonl\n",
-        if n == 1 { "" } else { "s" }
-    )
+    let mut want = row.to_vec();
+    want.sort();
+    want.dedup();
+    let mut have = saved.cloned().unwrap_or_default();
+    have.sort();
+    have.dedup();
+    want != have
 }
 
 /// The `reasons` a row lists: absent or null means none. Only toxic answers
@@ -362,7 +374,6 @@ pub fn merge_labels(
     let saved_reasons =
         crate::cli::eval_classifiers::data::load_current_reasons(labels_path, pool)?;
     let mut skipped = 0;
-    let mut reasons_not_saved = 0;
     let text = std::fs::read_to_string(to_label)
         .with_context(|| format!("reading {}", to_label.display()))?;
     // Validate-then-append: every row is checked into `pending` first, so a
@@ -388,18 +399,12 @@ pub fn merge_labels(
                 skipped += 1;
                 continue;
             }
-            // Already saved. Nothing to write, but reasons ticked on it
-            // that the saved label lacks would vanish silently: count them.
-            RowStatus::AlreadyMergedSame => {
-                let mut want = reasons.clone();
-                want.sort();
-                let mut have = saved_reasons.get(id).cloned().unwrap_or_default();
-                have.sort();
-                if !want.is_empty() && want != have {
-                    reasons_not_saved += 1;
-                }
-                continue;
+            // Already saved, unless it ticks new reasons: then it is
+            // appended like a fresh answer, so the reasons are kept.
+            RowStatus::AlreadyMergedSame if !adds_reasons(&reasons, saved_reasons.get(id)) => {
+                continue
             }
+            RowStatus::AlreadyMergedSame => {}
             // Refused before anything is appended, with the message `label`
             // gives: dropping the edit silently would lose it.
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
@@ -440,7 +445,6 @@ pub fn merge_labels(
     let outcome = MergeOutcome {
         merged: pending.len(),
         skipped,
-        reasons_not_saved,
     };
     if pending.is_empty() {
         return Ok(outcome);
@@ -498,12 +502,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Requirement (code review, CHAR-407): reasons ticked on a post whose
-    /// answer is already saved are never dropped silently — merge counts
-    /// them (and its note says how to add them); reasons the saved label
-    /// already has are not counted.
+    /// Requirement (code review + Codex, CHAR-407): reasons ticked on a post
+    /// whose answer is already saved are kept, never dropped — `--merge`
+    /// appends them as a new label row, `label` refuses to overwrite them
+    /// first, and the newest row's reasons are what counts.
     #[test]
-    fn merge_reports_reasons_it_cannot_save() {
+    fn new_reasons_on_a_saved_answer_are_merged_not_lost() {
         let dir = tempfile::tempdir().unwrap();
         let h = holdout_id();
         let pool = vec![row(&h)];
@@ -516,23 +520,36 @@ mod tests {
         };
         std::fs::write(&to_label, answer("[]")).unwrap();
         assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
-        std::fs::write(&to_label, answer(r#"["mockery"]"#)).unwrap();
-        let out = merge_labels(&to_label, &labels, &pool).unwrap();
-        assert_eq!((out.merged, out.reasons_not_saved), (0, 1));
-        assert!(reasons_not_saved_note(1).contains("labels.jsonl"));
-        assert_eq!(reasons_not_saved_note(0), "");
 
-        // Same reasons as saved: nothing lost, nothing counted.
-        let fresh = dir.path().join("labels2.jsonl");
-        std::fs::write(&to_label, answer(r#"["mockery","threat"]"#)).unwrap();
-        merge_labels(&to_label, &fresh, &pool).unwrap();
-        std::fs::write(&to_label, answer(r#"["threat","mockery"]"#)).unwrap();
-        assert_eq!(
-            merge_labels(&to_label, &fresh, &pool)
-                .unwrap()
-                .reasons_not_saved,
-            0
-        );
+        std::fs::write(&to_label, answer(r#"["mockery"]"#)).unwrap();
+        let current =
+            |l: &Path| crate::cli::eval_classifiers::data::load_current_reasons(l, &pool).unwrap();
+        let answers = crate::cli::eval_classifiers::data::load_current_labels(&labels, &pool)
+            .unwrap()
+            .answers;
+        let err = write_to_label(&to_label, &[], &answers, &current(&labels), &pool).unwrap_err();
+        assert!(format!("{err:#}").contains("--merge"), "{err:#}");
+
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        assert_eq!(current(&labels)[&h], vec!["mockery".to_string()]);
+        // Same reasons again, any order: already saved, nothing appended.
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 0);
+    }
+
+    proptest::proptest! {
+        // Invariant: a row adds reasons exactly when it ticks at least one
+        // and its set differs from the saved set (order and repeats ignored).
+        #[test]
+        fn adds_reasons_compares_sets(
+            row in proptest::collection::vec(proptest::sample::select(vec!["a", "b", "c"]), 0..4),
+            saved in proptest::option::of(proptest::collection::vec(proptest::sample::select(vec!["a", "b", "c"]), 0..4)),
+        ) {
+            let row: Vec<String> = row.into_iter().map(String::from).collect();
+            let saved: Option<Vec<String>> = saved.map(|v| v.into_iter().map(String::from).collect());
+            let set = |v: &[String]| v.iter().cloned().collect::<std::collections::BTreeSet<_>>();
+            let want = !row.is_empty() && set(&row) != set(saved.as_deref().unwrap_or(&[]));
+            proptest::prop_assert_eq!(adds_reasons(&row, saved.as_ref()), want);
+        }
     }
 
     #[test]
@@ -626,6 +643,7 @@ mod tests {
             &p,
             &[(row("a"), Source::Holdout)],
             &HashMap::new(),
+            &HashMap::new(),
             &[row("a")],
         )
         .unwrap();
@@ -710,6 +728,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout), (row(&o), Source::Diagnostic)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -750,7 +769,6 @@ mod tests {
             MergeOutcome {
                 merged: 0,
                 skipped: 1,
-                reasons_not_saved: 0,
             },
             "unknown id"
         );
@@ -819,7 +837,7 @@ mod tests {
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
         assert_eq!(picked.len(), 1, "offered again");
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -853,7 +871,7 @@ mod tests {
         let cur = load_current_labels(&labels, &pool).unwrap();
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &seed_ids(&labels).unwrap());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -888,7 +906,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let to_label = dir.path().join("to-label.jsonl");
-        write_to_label(&to_label, &picked, &HashMap::new(), &pool).unwrap();
+        write_to_label(&to_label, &picked, &HashMap::new(), &HashMap::new(), &pool).unwrap();
         let text = std::fs::read_to_string(&to_label).unwrap();
         assert!(
             !text.contains("holdout") && !text.contains("diagnostic"),
@@ -931,6 +949,7 @@ mod tests {
             &to_label,
             &[(row(&other_id()), Source::Diagnostic)],
             &HashMap::new(),
+            &HashMap::new(),
             // h is in the pool with the text shown, so the answer can still
             // be merged: it must be protected (re-review I1, case c).
             &[row(&h), row(&other_id())],
@@ -958,6 +977,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -969,6 +989,7 @@ mod tests {
         write_to_label(
             &to_label,
             &[(row(&o), Source::Diagnostic)],
+            &HashMap::new(),
             &HashMap::new(),
             &pool,
         )
@@ -993,6 +1014,7 @@ mod tests {
             &to_label,
             &[(row(&h), Source::Holdout)],
             &HashMap::new(),
+            &HashMap::new(),
             &pool,
         )
         .unwrap();
@@ -1002,7 +1024,14 @@ mod tests {
         std::fs::write(&to_label, answered).unwrap();
         assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
         let merged = load_labels(&labels).unwrap();
-        write_to_label(&to_label, &[(row(&o), Source::Diagnostic)], &merged, &pool).unwrap();
+        write_to_label(
+            &to_label,
+            &[(row(&o), Source::Diagnostic)],
+            &merged,
+            &HashMap::new(),
+            &pool,
+        )
+        .unwrap();
         assert!(std::fs::read_to_string(&to_label).unwrap().contains(&o));
     }
 
@@ -1028,6 +1057,7 @@ mod tests {
             &to_label,
             &[(row(&other_id()), Source::Diagnostic)],
             &merged,
+            &HashMap::new(),
             &[row(&h)],
         )
         .unwrap_err();
@@ -1051,6 +1081,7 @@ mod tests {
         write_to_label(
             to_label,
             &[(row(h), Source::Holdout)],
+            &HashMap::new(),
             &HashMap::new(),
             pool,
         )
@@ -1081,7 +1112,6 @@ mod tests {
             MergeOutcome {
                 merged: 0,
                 skipped: 1,
-                reasons_not_saved: 0,
             },
             "merge runs, skipping h and counting it"
         );
@@ -1089,7 +1119,7 @@ mod tests {
 
         let cur = load_current_labels(&labels, &pool).unwrap();
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         assert!(!std::fs::read_to_string(&to_label)
             .unwrap()
             .contains(&format!("\"{h}\"")));
@@ -1117,7 +1147,6 @@ mod tests {
             MergeOutcome {
                 merged: 0,
                 skipped: 1,
-                reasons_not_saved: 0,
             }
         );
         assert_eq!(
@@ -1129,7 +1158,7 @@ mod tests {
         let cur = load_current_labels(&labels, &pool).unwrap();
         assert_eq!(cur.stale, 1);
         let picked = pick_for_labelling(&pool, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool).unwrap();
         let text = std::fs::read_to_string(&to_label).unwrap();
         assert!(text.contains("new text"), "offered again: {text}");
     }
@@ -1157,7 +1186,7 @@ mod tests {
             ];
         let cur = load_current_labels(&labels, &pool_b).unwrap();
         let picked = pick_for_labelling(&pool_b, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool_b).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool_b).unwrap();
         let answered = std::fs::read_to_string(&to_label)
             .unwrap()
             .replace(r#""label":"""#, r#""label":"clean""#);
@@ -1178,7 +1207,6 @@ mod tests {
             MergeOutcome {
                 merged: 0,
                 skipped: 1,
-                reasons_not_saved: 0,
             }
         );
         assert_eq!(
@@ -1189,7 +1217,7 @@ mod tests {
 
         // And `label` may replace the file: there is nothing it could save.
         let picked = pick_for_labelling(&pool_a, &[], &cur.answers, &HashSet::new());
-        write_to_label(&to_label, &picked, &cur.answers, &pool_a).unwrap();
+        write_to_label(&to_label, &picked, &cur.answers, &HashMap::new(), &pool_a).unwrap();
     }
 
     /// Re-review 3, I1: every classification, from one table. The pool has

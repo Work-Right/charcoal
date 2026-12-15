@@ -168,11 +168,15 @@ pub struct SystemOneCapReached {
     pub what: String,
 }
 
-/// A deliberately high guess at a request's input tokens, used before the
-/// response says how many it really was: ~3 characters a token (English
-/// averages ~4) plus room for the request framing.
-pub fn estimate_tokens(request_chars: usize) -> u64 {
-    (request_chars as u64).div_ceil(3) + 64
+/// An upper bound on a request's input tokens, reserved before the response
+/// says how many it really was: one token per UTF-8 byte (a byte-level
+/// tokenizer never makes more tokens than bytes) plus room for the model's
+/// own special tokens. Reserving the bound, not a typical ~4 chars a token,
+/// means settling only ever lowers spend, so a request admitted under the cap
+/// cannot push spend past it afterwards (Codex review). At S1's price the
+/// over-reservation is fractions of a cent.
+pub fn estimate_tokens(request_bytes: usize) -> u64 {
+    request_bytes as u64 + 64
 }
 
 fn usd_for(tokens: u64, usd_per_million_tokens: f64) -> f64 {
@@ -230,7 +234,10 @@ impl RequestMeter {
             });
         }
         let cost = usd_for(est_tokens, self.usd_per_million_tokens);
-        if !(s.spent_usd + cost <= self.cap_usd) {
+        // Written so a NaN total also refuses (fail closed).
+        if (s.spent_usd + cost).partial_cmp(&self.cap_usd) == Some(std::cmp::Ordering::Greater)
+            || (s.spent_usd + cost).is_nan()
+        {
             return Err(SystemOneCapReached {
                 what: format!(
                     "${:.6} spent, next request ~${cost:.6}, cap ${:.4}",
@@ -363,10 +370,6 @@ impl SystemOneClient {
         self
     }
 
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
     pub fn meter(&self) -> &RequestMeter {
         &self.meter
     }
@@ -423,7 +426,7 @@ impl SystemOneClient {
     ) -> Result<SystemOneResponse> {
         validate_questions(questions)?;
         let body = build_request(&self.model, questions, content).to_string();
-        let est = estimate_tokens(body.chars().count());
+        let est = estimate_tokens(body.len());
         let mut backoff = self.initial_backoff;
         let mut attempt = 0;
         let text = loop {
@@ -610,12 +613,28 @@ mod props {
             prop_assert!((m.spent_usd() - want).abs() <= 1e-9 * want.max(1.0));
         }
 
-        // Invariant: the token estimate is never below a 3-chars-per-token
-        // count, so reserving it over-reserves for English text.
+        // Invariant: the token estimate is never below the byte count (the
+        // most tokens a byte-level tokenizer can make), plus headroom.
         #[test]
-        fn token_estimate_over_reserves(chars in 0usize..1_000_000) {
-            prop_assert!(estimate_tokens(chars) * 3 >= chars as u64);
-            prop_assert!(estimate_tokens(chars) >= 64);
+        fn token_estimate_is_an_upper_bound(bytes in 0usize..10_000_000) {
+            prop_assert!(estimate_tokens(bytes) >= bytes as u64 + 64);
+        }
+
+        // Invariant: when every reported count is within the estimate, the
+        // meter's spend never exceeds the cap, even after settling.
+        #[test]
+        fn settled_spend_stays_under_the_cap(
+            cap in 0.0f64..0.001, price in 0.0f64..100.0,
+            reqs in prop::collection::vec((0usize..20_000, 0.0f64..=1.0), 0..60),
+        ) {
+            let m = RequestMeter::new(u64::MAX, cap, price);
+            for (bytes, frac) in reqs {
+                let est = estimate_tokens(bytes);
+                if m.admit(est).is_ok() {
+                    m.settle(est, Some((est as f64 * frac) as u64));
+                }
+                prop_assert!(m.spent_usd() <= cap + 1e-12);
+            }
         }
 
         // Invariant: a server's Retry-After wins but is capped; without one,
@@ -633,6 +652,8 @@ mod props {
         }
 
         // Invariant: Retry-After reads whole seconds only.
+        // (jitter_fraction is checked below; a constant 0.0 would be a legal
+        // value, so that one mutant is equivalent.)
         #[test]
         fn retry_after_reads_whole_seconds(n in any::<u64>(), junk in "[a-zA-Z ,:]{1,30}") {
             prop_assert_eq!(parse_retry_after(&format!(" {n} ")), Some(Duration::from_secs(n)));
@@ -832,6 +853,43 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{err:#}").contains("500"));
+    }
+
+    /// Requirement: jitter is a fraction in [0, 1), so it can at most add
+    /// half the backoff again.
+    #[test]
+    fn jitter_is_a_fraction() {
+        for _ in 0..100 {
+            assert!((0.0..1.0).contains(&jitter_fraction()));
+        }
+    }
+
+    /// Requirement: without Retry-After, the backoff DOUBLES between retries
+    /// (500 ms, 1 s, 2 s in production), so a struggling server gets room.
+    #[tokio::test]
+    async fn backoff_doubles_between_retries() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+            .mount(&server)
+            .await;
+        let start = std::time::Instant::now();
+        client(&server, Arc::new(RequestMeter::new(10, 1.0, 0.01)))
+            .with_backoff(Duration::from_millis(200))
+            .ask(&qs(), "a")
+            .await
+            .unwrap();
+        // 200 ms + 400 ms at least; halving would give 200 + 100.
+        assert!(
+            start.elapsed() >= Duration::from_millis(600),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     /// Requirement: a Retry-After header sets the wait.
