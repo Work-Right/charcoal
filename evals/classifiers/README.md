@@ -182,6 +182,36 @@ the two lines with the same id.
   *estimated* spend so far (real provider-reported usage arrives in Part B).
 - Verdicts live in `verdicts/` and are never committed (its `.gitignore`).
 
+## Importing a hand-labelled CSV (CHAR-407)
+
+Posts you label yourself in a spreadsheet go straight into the eval:
+
+```
+cargo run --features web -- eval-classifiers import my-labels.csv --dry-run   # check only
+cargo run --features web -- eval-classifiers import my-labels.csv
+```
+
+Columns, by name (any order): `id` (unique, any text, e.g. `bg-0001`),
+`text` (the post), `label` (`toxic` or `clean`), and optionally
+`parent_text` (the post being replied to, if any), `reasons` (toxic rows
+only, comma-separated: `personal_attack`, `identity_hate`, `mockery`,
+`threat`, `pile_on`, `bad_faith`) and `note`.
+
+- A reply is stored as `[Parent post]: …` / `[Reply]: …`, the format the
+  models see in production.
+- Every problem (an empty or repeated id, a label other than toxic/clean,
+  reasons on a clean row, an unknown reason) is reported with its row number,
+  and nothing is written until the whole file passes.
+- As a backstop, handles, DIDs, AT-URIs and bsky.app post links are replaced
+  with placeholders (the find-fixtures scrub); the summary says how many rows
+  it changed.
+- Labels get the usual hash-chosen source: about a third land in the scored
+  **holdout**, the rest are **diagnostic**. None are seeds. The summary
+  prints how many holdout labels of each class were added (the report needs
+  20 of each).
+- Running the same file again adds nothing. A row whose id is already in the
+  pool with different text, or already labelled differently, is refused.
+
 ## CoPE-B-S1 and reasons (#407)
 
 Two more models run Zentropi's CoPE-B-S1 on Parasail, through the System One

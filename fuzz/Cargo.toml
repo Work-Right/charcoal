@@ -26,3 +26,10 @@ path = "fuzz_targets/systemone_response.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "import_csv"
+path = "fuzz_targets/import_csv.rs"
+test = false
+doc = false
+bench = false

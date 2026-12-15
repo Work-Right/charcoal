@@ -66,6 +66,15 @@ enum EvalAction {
         #[arg(long)]
         merge: bool,
     },
+    /// Import a hand-labelled CSV (id, text, label; optional parent_text,
+    /// reasons, note) into pool.jsonl and labels.jsonl.
+    Import {
+        /// The CSV file.
+        file: std::path::PathBuf,
+        /// Check the file and print what would be added, without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Print the comparison report.
     Report {
         #[arg(long, default_value = "cope-b")]
@@ -1238,6 +1247,34 @@ async fn main() -> Result<()> {
                             to_label.display()
                         );
                     }
+                }
+                EvalAction::Import { file, dry_run } => {
+                    let (parsed, s) =
+                        charcoal::cli::eval_classifiers::import::import(&file, &dir, dry_run)?;
+                    println!(
+                        "{}{} rows checked ({} toxic, {} clean); PII scrub changed {} row{}",
+                        if dry_run {
+                            "DRY RUN — nothing written. "
+                        } else {
+                            ""
+                        },
+                        parsed.rows.len(),
+                        s.toxic,
+                        s.clean,
+                        parsed.scrubbed_rows,
+                        if parsed.scrubbed_rows == 1 { "" } else { "s" }
+                    );
+                    println!(
+                        "{} posts and {} labels {}; {} already imported unchanged",
+                        s.posts_added,
+                        s.labels_added,
+                        if dry_run { "would be added" } else { "added" },
+                        s.unchanged
+                    );
+                    println!(
+                        "new labels in the scored holdout: {} toxic, {} clean (the report needs 20 of each)",
+                        s.holdout_toxic, s.holdout_clean
+                    );
                 }
                 EvalAction::Report { baseline } => {
                     // Only labels for the post's present text are truth.

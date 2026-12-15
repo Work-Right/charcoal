@@ -1,5 +1,13 @@
 [
   {
+    "hash": "08dda47bb99a51e2c1944ca8c5b9bbe028c81ed4",
+    "short_hash": "08dda47",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:28:19-08:00",
+    "message": "test(CHAR-407): kill second-round mutation survivors\n\n- true-up test now has prior spend, so reserved = spent - before is checked\n- token estimate pinned to exactly bytes + 64 (bound, not inflated)\n- meter admits spend up to (not past) the cap: free requests pass a $0 cap\n- unreachable NaN branch in admit removed (cap and price are cleaned)\n\nRemaining survivors, justified: main -> Ok(()) (CLI wiring, not in lib\ntests; the guard it calls is property-tested and was shown live) and\ntrue_up > vs >= (adding 0.0 is a no-op; equivalent).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
     "hash": "2ea06245f6ecdd5b3e720b876d909c7f259a09af",
     "short_hash": "2ea0624",
     "author": "Bryan Guffey",
