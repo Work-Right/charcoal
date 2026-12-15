@@ -1,5 +1,13 @@
 [
   {
+    "hash": "559495435bb3cb1461deb295fac786670e3dc148",
+    "short_hash": "5594954",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:03:51-08:00",
+    "message": "feat(CHAR-407): label provenance, claude_said and the overruled report\n\nBryan's 600+ labels were pre-filtered by Claude (only its high-confidence\nposts were shown to him; he confirmed or overruled each). Decided by the\ncoordinating session (reversible):\n\n- import --all-holdout counts every imported label in the scored holdout\n  (Claude is not a compared model, so this is not the disagreement-picked\n  bias the diagnostic section guards against); explicit, not a default\n- import --provenance <tag> stores the tag on every label; the report prints\n  a CAVEAT block whenever tagged labels are scored (easy cases, gaps\n  compressed, no borderline posts, anchored on the suggestion)\n- optional claude_said column; the report's OVERRULED section scores every\n  model on holdout posts where the human corrected the assistant, with\n  counts and Wilson intervals\n- relabels through label --merge carry no provenance (a human answer)\n\nProperty tests for parsing, overrule counting, holdout under --all-holdout,\ntag validation and the exact per-model overruled scoring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 10
+  },
+  {
     "hash": "c5e49ca5076bf8c9dabc98d5e9756be010a03f79",
     "short_hash": "c5e49ca",
     "author": "Bryan Guffey",

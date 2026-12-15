@@ -266,6 +266,56 @@ mod props {
         }
     }
 
+    /// Requirement: the OVERRULED block shows only when suggestions exist,
+    /// counts both classes, says "none" when nothing was overruled, and
+    /// prints each model's right/answered with its interval.
+    #[test]
+    fn the_overruled_block_reports_counts_and_rates() {
+        let tagged_only = ProvenanceStats {
+            by_provenance: [(CLAUDE_FILTERED.to_string(), 5)].into(),
+            ..Default::default()
+        };
+        // The caveat names the section; the section header itself must be absent.
+        assert!(!render_provenance(&tagged_only).contains("OVERRULED —"));
+
+        let none = ProvenanceStats {
+            with_suggestion: 4,
+            ..Default::default()
+        };
+        let text = render_provenance(&none);
+        assert!(text.contains("0 of 4"), "{text}");
+        assert!(text.contains("none — no hard cases"), "{text}");
+
+        let some = ProvenanceStats {
+            with_suggestion: 10,
+            overruled_toxic: 2,
+            overruled_clean: 3,
+            per_model: vec![
+                (
+                    "s1-master".into(),
+                    OverruledScore {
+                        correct: Rate { hits: 3, n: 4 },
+                        unanswered: 1,
+                    },
+                ),
+                ("cope-b".into(), OverruledScore::default()),
+            ],
+            ..Default::default()
+        };
+        let text = render_provenance(&some);
+        assert!(
+            text.contains("5 of 10 (2 truly toxic, 3 truly clean)"),
+            "{text}"
+        );
+        assert!(!text.contains("none — no hard cases"), "{text}");
+        assert!(
+            text.contains("s1-master      3/4 right (75%, 95% CI"),
+            "{text}"
+        );
+        assert!(text.contains(", 1 unanswered"), "{text}");
+        assert!(text.contains("cope-b         no verdicts"), "{text}");
+    }
+
     /// Requirement: an unknown provenance still gets a caveat, not silence.
     #[test]
     fn an_unknown_provenance_gets_a_generic_caveat() {

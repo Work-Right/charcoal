@@ -14893,6 +14893,17 @@
       "created_at": "2026-12-15T14:01:01.171581-08:00",
       "updated_at": "2026-12-15T14:01:01.171581-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"confidence\":80}"
+    },
+    {
+      "id": 1364,
+      "change_id": "ee706ea5-7822-4605-b4ec-619d8749cdbf",
+      "node_type": "action",
+      "title": "Implemented --all-holdout, --provenance, claude_said and OVERRULED/CAVEAT report sections",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:04:07.396379-08:00",
+      "updated_at": "2026-12-15T14:04:07.396379-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"5594954\",\"confidence\":85}"
     }
   ],
   "edges": [

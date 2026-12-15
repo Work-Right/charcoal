@@ -616,6 +616,23 @@ mod tests {
 }
 
 #[cfg(test)]
+mod meta_tests {
+    use super::*;
+
+    /// Requirement: no labels file means no metadata (a fresh eval), but
+    /// any OTHER read failure is an error, never silently "no provenance".
+    #[test]
+    fn label_meta_missing_file_is_empty_other_errors_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load_current_label_meta(&dir.path().join("nope.jsonl"), &[])
+            .unwrap()
+            .is_empty());
+        // A directory where the file should be cannot be read.
+        assert!(load_current_label_meta(dir.path(), &[]).is_err());
+    }
+}
+
+#[cfg(test)]
 mod props {
     use super::*;
     use proptest::prelude::*;
