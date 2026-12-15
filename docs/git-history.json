@@ -1,5 +1,13 @@
 [
   {
+    "hash": "2767d64651fd96b664b571a435351a357ac2b40d",
+    "short_hash": "2767d64",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:45:17-08:00",
+    "message": "feat(CHAR-407): import kind, borderline and Claude category/confidence\n\nThe Claude Desktop export now has kind, borderline labels and the\nassistant category and confidence.\n\n- kind (post|reply|quote) is required. Content is built as the scan\n  pipeline builds it: a reply in the [Parent post]/[Reply] envelope, a post\n  or quote as its own text. Production has no quote envelope, so a\n  quote parent_text (the quoted post) is dropped: never stored or sent.\n- label accepts borderline. It is a third value in labels.jsonl only;\n  the in-memory Truth stays binary and loaders route borderline posts to\n  CurrentLabels.borderline, so no accuracy figure or McNemar test can\n  count one as clean. They are sent in labelled-only runs, never offered\n  for labelling again, and get their own BORDERLINE flag-rate section.\n- claude_category (scrubbed) and claude_confidence are stored, never\n  mapped to reason families; the report splits holdout results by\n  confidence, category and kind. The caveat now says every clean post is\n  a Claude false positive and every toxic post Claude-confirmed.\n\nCode review fixes: a re-import with corrected metadata writes a new\nrow instead of reporting unchanged; an already-labelled post keeps its\nsource on re-import and on merge (no promotion into, or demotion out\nof, the headline); seeds stay seeds in the import summary; merge\nrefuses to overwrite a borderline label and carries the post metadata\nforward; appends survive a file with no trailing newline.\n\nProperty tests for every rule, fuzz target and seeds updated (592k runs,\nno crash), mutation-tested on the diff with every survivor killed or\nshown equivalent.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 21
+  },
+  {
     "hash": "32a0ae73cad191e0484e81d68097e75d931e9d43",
     "short_hash": "32a0ae7",
     "author": "Bryan Guffey",

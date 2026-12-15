@@ -19,7 +19,7 @@ use super::data::{Answer, LabelMeta, Source, Truth};
 use super::metrics::Rate;
 
 /// The provenance Bryan's Claude-filtered labels are imported with.
-pub const CLAUDE_FILTERED: &str = "claude-filtered-high-confidence";
+pub const CLAUDE_FILTERED: &str = "claude-flagged";
 
 /// One model's answers on a subset of posts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

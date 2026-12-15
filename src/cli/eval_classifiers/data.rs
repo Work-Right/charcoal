@@ -103,7 +103,7 @@ pub struct Label {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<String>,
     /// CHAR-407: where an imported label came from, e.g.
-    /// `claude-filtered-high-confidence`. The report prints a caveat block
+    /// `claude-flagged`. The report prints a caveat block
     /// whenever labels with a provenance are scored. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,

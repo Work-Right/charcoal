@@ -259,7 +259,7 @@ headline:
 
 ```
 cargo run --features web -- eval-classifiers import bryan.csv \
-  --all-holdout --provenance claude-filtered-high-confidence
+  --all-holdout --provenance claude-flagged
 ```
 
 The report's caveat for that tag: every clean post is a Claude false

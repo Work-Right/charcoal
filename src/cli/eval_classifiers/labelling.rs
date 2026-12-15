@@ -550,7 +550,7 @@ mod tests {
         let line = |id: &str, label: &str| {
             serde_json::json!({"id": id, "label": label, "source": "holdout",
                 "content_hash": content_hash(&format!("post {id}")), "kind": "reply",
-                "provenance": "claude-filtered-high-confidence", "claude_said": "toxic",
+                "provenance": "claude-flagged", "claude_said": "toxic",
                 "claude_category": "Mockery", "claude_confidence": "medium"})
             .to_string()
         };
@@ -582,10 +582,7 @@ mod tests {
         assert_eq!(meta[&o].kind, Some(PostKind::Reply), "(2) kind carried");
         assert_eq!(meta[&o].claude_category.as_deref(), Some("Mockery"));
         assert_eq!(meta[&o].claude_said, Some(Truth::Toxic));
-        assert_eq!(
-            meta[&o].provenance.as_deref(),
-            Some("claude-filtered-high-confidence")
-        );
+        assert_eq!(meta[&o].provenance.as_deref(), Some("claude-flagged"));
 
         std::fs::write(
             &to_label,

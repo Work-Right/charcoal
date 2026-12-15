@@ -82,7 +82,7 @@ enum EvalAction {
         #[arg(long)]
         all_holdout: bool,
         /// Tag stored on each imported label; the report prints a caveat for
-        /// tagged labels (e.g. claude-filtered-high-confidence).
+        /// tagged labels (e.g. claude-flagged).
         #[arg(long)]
         provenance: Option<String>,
     },

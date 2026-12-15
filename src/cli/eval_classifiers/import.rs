@@ -1149,10 +1149,7 @@ mod tests {
         assert_eq!(meta["bg-3"].claude_confidence, Some(Confidence::Medium));
         assert_eq!(meta["bg-3"].kind, Some(PostKind::Reply));
         assert_eq!(meta["bg-5"].kind, Some(PostKind::Quote));
-        assert_eq!(
-            meta["bg-4"].provenance.as_deref(),
-            Some("claude-filtered-high-confidence")
-        );
+        assert_eq!(meta["bg-4"].provenance.as_deref(), Some("claude-flagged"));
         assert_eq!(
             meta["bg-1"].kind,
             Some(PostKind::Post),
