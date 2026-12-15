@@ -1127,7 +1127,7 @@ async fn main() -> Result<()> {
 
         Commands::EvalClassifiers { action, dir } => {
             use charcoal::cli::eval_classifiers::{
-                cache, cost, data, labelling, models, report, runner,
+                cache, cost, data, labelling, models, reason_report, report, runner,
             };
             let verdicts = dir.join("verdicts");
             let pool = data::load_pool(&dir.join("pool.jsonl"))?;
@@ -1207,7 +1207,7 @@ async fn main() -> Result<()> {
                             labelling::pick_for_labelling(&pool, &per_model, &answers, &seeds);
                         labelling::write_to_label(&to_label, &picked, &answers, &pool)?;
                         println!(
-                            "{} posts to label ({}) in {} — set label to toxic or clean, then run with --merge",
+                            "{} posts to label ({}) in {} — set label to toxic or clean (for toxic, optionally list reasons: personal_attack, identity_hate, mockery, threat, pile_on, bad_faith), then run with --merge",
                             picked.len(),
                             labelling::pick_summary(&picked),
                             to_label.display()
@@ -1236,6 +1236,18 @@ async fn main() -> Result<()> {
                             &baseline
                         )
                     );
+                    let names: Vec<&str> = loaded.iter().map(|(m, _)| m.as_str()).collect();
+                    print!("{}", report::dev_pricing_note(&names));
+                    if let Some((_, recs)) = loaded.iter().find(|(m, _)| m == "s1-bundle") {
+                        let ticked = data::load_current_reasons(&labels_path, &pool)?;
+                        print!(
+                            "{}",
+                            reason_report::render_reasons(
+                                "s1-bundle",
+                                &reason_report::reason_stats(recs, &answers, &ticked)
+                            )
+                        );
+                    }
                 }
             }
         }
