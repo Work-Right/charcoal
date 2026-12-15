@@ -7,7 +7,8 @@
 //! `fuzz/fuzz_targets/import_csv.rs`).
 //!
 //! Columns, by name (order free, header case ignored):
-//! `id`, `text`, `label` required; `parent_text`, `reasons`, `note` optional.
+//! `id`, `text`, `label` required; `parent_text`, `reasons`, `note`,
+//! `claude_said` optional.
 
 use anyhow::{bail, Context, Result};
 use regex_lite::Regex;
@@ -17,7 +18,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use super::content_hash;
-use super::data::{Label, Truth};
+use super::data::{Label, Source, Truth};
 use super::reasons::check_reason_keys;
 
 /// One checked row, ready to write.
@@ -29,6 +30,8 @@ pub struct ImportRow {
     pub truth: Truth,
     pub reasons: Vec<String>,
     pub note: Option<String>,
+    /// The assistant's suggested answer, when the file records it.
+    pub claude_said: Option<Truth>,
 }
 
 /// The checked file.
@@ -70,6 +73,7 @@ struct Columns {
     parent: Option<usize>,
     reasons: Option<usize>,
     note: Option<usize>,
+    claude_said: Option<usize>,
 }
 
 fn find_columns(headers: &csv::StringRecord) -> Result<Columns> {
@@ -96,7 +100,16 @@ fn find_columns(headers: &csv::StringRecord) -> Result<Columns> {
         parent: at.get("parent_text").copied(),
         reasons: at.get("reasons").copied(),
         note: at.get("note").copied(),
+        claude_said: at.get("claude_said").copied(),
     })
+}
+
+fn parse_truth(raw: &str) -> Option<Truth> {
+    match raw.to_ascii_lowercase().as_str() {
+        "toxic" => Some(Truth::Toxic),
+        "clean" => Some(Truth::Clean),
+        _ => None,
+    }
 }
 
 fn cell(rec: &csv::StringRecord, i: Option<usize>) -> &str {
@@ -128,10 +141,17 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
         if let Some(first) = seen.insert(id.clone(), n) {
             bail!("row {n}: id {id:?} is already used by row {first}");
         }
-        let truth = match cell(&rec, Some(cols.label)).to_ascii_lowercase().as_str() {
-            "toxic" => Truth::Toxic,
-            "clean" => Truth::Clean,
-            other => bail!("row {n} ({id}): label {other:?} is not toxic or clean"),
+        let raw_label = cell(&rec, Some(cols.label));
+        let Some(truth) = parse_truth(raw_label) else {
+            bail!("row {n} ({id}): label {raw_label:?} is not toxic or clean");
+        };
+        let raw_said = cell(&rec, cols.claude_said);
+        let claude_said = if raw_said.is_empty() {
+            None
+        } else {
+            Some(parse_truth(raw_said).with_context(|| {
+                format!("row {n} ({id}): claude_said {raw_said:?} is not toxic, clean or blank")
+            })?)
         };
         let raw_text = cell(&rec, Some(cols.text));
         if raw_text.is_empty() {
@@ -165,6 +185,7 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
             truth,
             reasons,
             note: (!note.is_empty()).then_some(note),
+            claude_said,
         });
     }
     if rows.is_empty() {
@@ -174,6 +195,41 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
         rows,
         scrubbed_rows,
     })
+}
+
+/// How imported labels are recorded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// Count every imported label toward the headline (source holdout)
+    /// instead of the hash-chosen third. Right only when the labels were
+    /// NOT picked by looking at the compared models' answers.
+    pub all_holdout: bool,
+    /// Stored on every imported label; the report prints a caveat block
+    /// for scored labels that carry one. Lowercase letters, digits, `-`.
+    pub provenance: Option<String>,
+}
+
+impl ImportOptions {
+    pub fn check(&self) -> Result<()> {
+        if let Some(p) = &self.provenance {
+            if p.is_empty()
+                || !p
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                bail!("provenance {p:?} must be lowercase letters, digits and '-'");
+            }
+        }
+        Ok(())
+    }
+
+    fn source_for(&self, id: &str) -> Source {
+        if self.all_holdout {
+            Source::Holdout
+        } else {
+            super::labelling::source_for(id)
+        }
+    }
 }
 
 /// What an import did (or, with dry run, would do).
@@ -188,6 +244,8 @@ pub struct ImportSummary {
     /// Of the new labels, how many fall in the hash-chosen holdout.
     pub holdout_toxic: usize,
     pub holdout_clean: usize,
+    /// Rows where `claude_said` differs from `label`: the human overruled it.
+    pub overruled: usize,
 }
 
 /// Plan the writes against what pool.jsonl and labels.jsonl already hold.
@@ -199,6 +257,7 @@ pub fn plan(
     pool: &[super::data::FixtureRow],
     current: &HashMap<String, super::data::Answer>,
     current_reasons: &HashMap<String, Vec<String>>,
+    opts: &ImportOptions,
 ) -> Result<(Vec<ImportRow>, Vec<ImportRow>, ImportSummary)> {
     let in_pool: HashMap<&str, &str> = pool
         .iter()
@@ -211,6 +270,9 @@ pub fn plan(
         match r.truth {
             Truth::Toxic => s.toxic += 1,
             Truth::Clean => s.clean += 1,
+        }
+        if r.claude_said.is_some_and(|c| c != r.truth) {
+            s.overruled += 1;
         }
         match in_pool.get(r.id.as_str()) {
             Some(existing) if *existing != r.content => bail!(
@@ -232,7 +294,7 @@ pub fn plan(
                 a.truth
             ),
             _ => {
-                if super::labelling::in_holdout(&r.id) {
+                if opts.source_for(&r.id) == Source::Holdout {
                     match r.truth {
                         Truth::Toxic => s.holdout_toxic += 1,
                         Truth::Clean => s.holdout_clean += 1,
@@ -249,7 +311,13 @@ pub fn plan(
 
 /// Check the file, then append to pool.jsonl and labels.jsonl in `dir`.
 /// With `dry_run`, nothing is written.
-pub fn import(csv_path: &Path, dir: &Path, dry_run: bool) -> Result<(ParsedFile, ImportSummary)> {
+pub fn import(
+    csv_path: &Path,
+    dir: &Path,
+    dry_run: bool,
+    opts: &ImportOptions,
+) -> Result<(ParsedFile, ImportSummary)> {
+    opts.check()?;
     let bytes =
         std::fs::read(csv_path).with_context(|| format!("reading {}", csv_path.display()))?;
     let file = parse_csv(&bytes)?;
@@ -258,7 +326,7 @@ pub fn import(csv_path: &Path, dir: &Path, dry_run: bool) -> Result<(ParsedFile,
     let pool = super::data::load_pool(&pool_path)?;
     let current = super::data::load_current_labels(&labels_path, &pool)?.answers;
     let current_reasons = super::data::load_current_reasons(&labels_path, &pool)?;
-    let (posts, labels, summary) = plan(&file, &pool, &current, &current_reasons)?;
+    let (posts, labels, summary) = plan(&file, &pool, &current, &current_reasons, opts)?;
     if dry_run {
         return Ok((file, summary));
     }
@@ -287,12 +355,14 @@ pub fn import(csv_path: &Path, dir: &Path, dry_run: bool) -> Result<(ParsedFile,
         let label = Label {
             id: r.id.clone(),
             label: r.truth,
-            // Chosen by the id's hash, never by any model's answer: about a
-            // third land in the scored holdout. Never seed.
-            source: super::labelling::source_for(&r.id),
+            // Chosen by the id's hash (about a third land in the scored
+            // holdout), or all holdout when asked. Never seed.
+            source: opts.source_for(&r.id),
             note: r.note.clone(),
             content_hash: content_hash(&r.content),
             reasons: r.reasons.clone(),
+            provenance: opts.provenance.clone(),
+            claude_said: r.claude_said,
         };
         writeln!(out, "{}", serde_json::to_string(&label)?)?;
     }
@@ -482,7 +552,7 @@ mod props {
         fn plan_is_idempotent_and_never_rewrites(rows in prop::collection::vec(gen_row(), 1..15), flip in any::<prop::sample::Index>()) {
             let rows = unique(rows);
             let file = parse_csv(&to_csv(&rows)).unwrap();
-            let (posts, labels, s) = plan(&file, &[], &HashMap::new(), &HashMap::new()).unwrap();
+            let (posts, labels, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &ImportOptions::default()).unwrap();
             prop_assert_eq!((posts.len(), labels.len(), s.unchanged), (rows.len(), rows.len(), 0));
             prop_assert_eq!(s.toxic + s.clean, rows.len());
             let held = |t: Truth| file.rows.iter()
@@ -496,13 +566,13 @@ mod props {
                 super::super::data::Answer { truth: r.truth, source: super::super::data::Source::Holdout })).collect();
             let reasons: HashMap<String, Vec<String>> = file.rows.iter().filter(|r| !r.reasons.is_empty())
                 .map(|r| (r.id.clone(), r.reasons.clone())).collect();
-            let (posts, labels, s) = plan(&file, &pool, &current, &reasons).unwrap();
+            let (posts, labels, s) = plan(&file, &pool, &current, &reasons, &ImportOptions::default()).unwrap();
             prop_assert_eq!((posts.len(), labels.len(), s.unchanged), (0, 0, rows.len()));
 
             let i = flip.index(rows.len());
             let mut changed = file.clone();
             changed.rows[i].content.push_str(" edited");
-            prop_assert!(plan(&changed, &pool, &current, &reasons).is_err());
+            prop_assert!(plan(&changed, &pool, &current, &reasons, &ImportOptions::default()).is_err());
             // Same answer with different reasons: a new label row, not an error.
             if file.rows[i].truth == Truth::Toxic {
                 let mut reasoned = file.clone();
@@ -511,13 +581,62 @@ mod props {
                 } else {
                     vec!["threat".into()]
                 };
-                let (p, l, _) = plan(&reasoned, &pool, &current, &reasons).unwrap();
+                let (p, l, _) = plan(&reasoned, &pool, &current, &reasons, &ImportOptions::default()).unwrap();
                 prop_assert_eq!((p.len(), l.len()), (0, 1));
             }
             let mut relabelled = file.clone();
             relabelled.rows[i].truth = match relabelled.rows[i].truth { Truth::Toxic => Truth::Clean, Truth::Clean => Truth::Toxic };
             relabelled.rows[i].reasons.clear();
-            prop_assert!(plan(&relabelled, &pool, &current, &reasons).is_err());
+            prop_assert!(plan(&relabelled, &pool, &current, &reasons, &ImportOptions::default()).is_err());
+        }
+    }
+
+    proptest! {
+        // Invariant: claude_said is optional and read per row (blank = none,
+        // case ignored); the overruled count is exactly the rows where it
+        // differs from the label; anything else in it is refused by row.
+        #[test]
+        fn claude_said_is_read_and_overrules_are_counted(
+            rows in prop::collection::vec((any::<bool>(), prop::option::of(any::<bool>())), 1..30),
+            bad in any::<prop::sample::Index>(), make_bad in any::<bool>(),
+        ) {
+            let word = |t: bool| if t { "toxic" } else { "CLEAN" };
+            let mut w = csv::Writer::from_writer(Vec::new());
+            w.write_record(["id", "text", "label", "claude_said"]).unwrap();
+            let bad_i = bad.index(rows.len());
+            for (i, (t, said)) in rows.iter().enumerate() {
+                let said = if make_bad && i == bad_i { "unsure" } else { said.map(word).unwrap_or("") };
+                w.write_record([format!("r{i}").as_str(), "some post", word(*t), said]).unwrap();
+            }
+            let bytes = w.into_inner().unwrap();
+            if make_bad {
+                let err = format!("{:#}", parse_csv(&bytes).unwrap_err());
+                prop_assert!(err.contains(&format!("row {} (r{bad_i})", bad_i + 1)), "{}", err);
+                return Ok(());
+            }
+            let file = parse_csv(&bytes).unwrap();
+            let t = |b: bool| if b { Truth::Toxic } else { Truth::Clean };
+            for ((_, said), r) in rows.iter().zip(&file.rows) {
+                prop_assert_eq!(r.claude_said, said.map(t));
+            }
+            let (_, _, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &ImportOptions::default()).unwrap();
+            let want = rows.iter().filter(|(t, said)| said.is_some_and(|s| s != *t)).count();
+            prop_assert_eq!(s.overruled, want);
+
+            // --all-holdout: every new label is holdout, so the holdout
+            // counts equal the class counts.
+            let all = ImportOptions { all_holdout: true, provenance: None };
+            let (_, _, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &all).unwrap();
+            prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (s.toxic, s.clean));
+        }
+
+        // Invariant: a provenance tag is accepted exactly when it is
+        // non-empty lowercase letters, digits and '-'.
+        #[test]
+        fn provenance_tags_are_checked(tag in ".{0,20}") {
+            let ok = !tag.is_empty() && tag.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            let o = ImportOptions { all_holdout: false, provenance: Some(tag) };
+            prop_assert_eq!(o.check().is_ok(), ok);
         }
     }
 
@@ -571,7 +690,7 @@ mod tests {
 
         // Requirement: a dry run checks and counts but writes nothing.
         let before = std::fs::read_to_string(dir.path().join("pool.jsonl")).unwrap();
-        let (_, s) = import(&csv_path, dir.path(), true).unwrap();
+        let (_, s) = import(&csv_path, dir.path(), true, &ImportOptions::default()).unwrap();
         assert_eq!((s.posts_added, s.labels_added), (2, 2));
         assert_eq!(
             std::fs::read_to_string(dir.path().join("pool.jsonl")).unwrap(),
@@ -579,7 +698,7 @@ mod tests {
         );
         assert!(!dir.path().join("labels.jsonl").exists());
 
-        let (file, s) = import(&csv_path, dir.path(), false).unwrap();
+        let (file, s) = import(&csv_path, dir.path(), false, &ImportOptions::default()).unwrap();
         // Requirement: the PII backstop ran and was counted.
         assert_eq!(file.scrubbed_rows, 1);
         assert_eq!((s.toxic, s.clean), (1, 1));
@@ -614,8 +733,57 @@ mod tests {
         .unwrap();
         assert_eq!(reasons["bg-1"], vec!["mockery", "personal_attack"]);
 
+        // Requirement: with --all-holdout and a provenance, every new label
+        // is holdout and carries the tag and the assistant's suggestion.
+        let more = dir.path().join("more.csv");
+        std::fs::write(
+            &more,
+            "id,text,label,claude_said\nbg-3,fine thanks,clean,toxic\nbg-4,lol ok,toxic,\n",
+        )
+        .unwrap();
+        let opts = ImportOptions {
+            all_holdout: true,
+            provenance: Some(super::super::provenance_report::CLAUDE_FILTERED.into()),
+        };
+        let (_, s) = import(&more, dir.path(), false, &opts).unwrap();
+        assert_eq!((s.holdout_clean, s.holdout_toxic, s.overruled), (1, 1, 1));
+        let pool =
+            crate::cli::eval_classifiers::data::load_pool(&dir.path().join("pool.jsonl")).unwrap();
+        let labels = crate::cli::eval_classifiers::data::load_current_labels(
+            &dir.path().join("labels.jsonl"),
+            &pool,
+        )
+        .unwrap();
+        for id in ["bg-3", "bg-4"] {
+            assert_eq!(
+                labels.answers[id].source,
+                crate::cli::eval_classifiers::data::Source::Holdout
+            );
+        }
+        let meta = crate::cli::eval_classifiers::data::load_current_label_meta(
+            &dir.path().join("labels.jsonl"),
+            &pool,
+        )
+        .unwrap();
+        assert_eq!(meta["bg-3"].claude_said, Some(Truth::Toxic));
+        assert_eq!(
+            meta["bg-4"].provenance.as_deref(),
+            Some("claude-filtered-high-confidence")
+        );
+        assert!(
+            !meta.contains_key("bg-1"),
+            "labels imported without a tag carry no meta"
+        );
+
+        // Requirement: a bad provenance is refused before anything is read.
+        let bad = ImportOptions {
+            all_holdout: false,
+            provenance: Some("Bad Tag".into()),
+        };
+        assert!(import(&more, dir.path(), true, &bad).is_err());
+
         // Requirement: importing the same file again adds nothing.
-        let (_, again) = import(&csv_path, dir.path(), false).unwrap();
+        let (_, again) = import(&csv_path, dir.path(), false, &ImportOptions::default()).unwrap();
         assert_eq!(
             (again.posts_added, again.labels_added, again.unchanged),
             (0, 0, 2)

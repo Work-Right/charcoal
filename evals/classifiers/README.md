@@ -212,6 +212,32 @@ only, comma-separated: `personal_attack`, `identity_hate`, `mockery`,
 - Running the same file again adds nothing. A row whose id is already in the
   pool with different text, or already labelled differently, is refused.
 
+**Optional `claude_said` column** (`toxic`, `clean` or blank): the answer an
+assistant suggested before you decided. Where it differs from `label`, you
+overruled it; those are the hard cases, and the report scores every model on
+them separately (OVERRULED section, holdout only).
+
+**`--all-holdout`** counts every imported label in the scored holdout instead
+of the hash-chosen third. Use it only for labels that were NOT picked by
+looking at the compared models' answers (the diagnostic section exists for
+those). **`--provenance <tag>`** stores where the labels came from on each
+one; the report prints a CAVEAT block for scored labels with a tag.
+
+Bryan's first set (2026-12): Claude Desktop suggested toxic/clean for posts
+from accounts that draw many toxic replies, and showed Bryan only the
+posts it was highly confident about; he confirmed or overruled each. Claude is
+not one of the compared models, so the set counts toward the headline:
+
+```
+cargo run --features web -- eval-classifiers import bryan.csv \
+  --all-holdout --provenance claude-filtered-high-confidence
+```
+
+The report's caveat for that tag: these are easy cases (accuracy looks high,
+gaps between models are compressed), borderline posts are absent, and answers
+are anchored on Claude's suggestion. Decided by the CHAR-407 coordinating
+session, 2026-12-15; reversible by re-importing without `--all-holdout`.
+
 ## CoPE-B-S1 and reasons (#407)
 
 Two more models run Zentropi's CoPE-B-S1 on Parasail, through the System One

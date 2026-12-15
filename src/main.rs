@@ -74,6 +74,15 @@ enum EvalAction {
         /// Check the file and print what would be added, without writing.
         #[arg(long)]
         dry_run: bool,
+        /// Count EVERY imported label in the scored holdout, not the
+        /// hash-chosen third. Only for labels not picked by looking at the
+        /// compared models' answers.
+        #[arg(long)]
+        all_holdout: bool,
+        /// Tag stored on each imported label; the report prints a caveat for
+        /// tagged labels (e.g. claude-filtered-high-confidence).
+        #[arg(long)]
+        provenance: Option<String>,
     },
     /// Print the comparison report.
     Report {
@@ -1248,9 +1257,19 @@ async fn main() -> Result<()> {
                         );
                     }
                 }
-                EvalAction::Import { file, dry_run } => {
-                    let (parsed, s) =
-                        charcoal::cli::eval_classifiers::import::import(&file, &dir, dry_run)?;
+                EvalAction::Import {
+                    file,
+                    dry_run,
+                    all_holdout,
+                    provenance,
+                } => {
+                    let opts = charcoal::cli::eval_classifiers::import::ImportOptions {
+                        all_holdout,
+                        provenance,
+                    };
+                    let (parsed, s) = charcoal::cli::eval_classifiers::import::import(
+                        &file, &dir, dry_run, &opts,
+                    )?;
                     println!(
                         "{}{} rows checked ({} toxic, {} clean); PII scrub changed {} row{}",
                         if dry_run {
@@ -1272,8 +1291,14 @@ async fn main() -> Result<()> {
                         s.unchanged
                     );
                     println!(
-                        "new labels in the scored holdout: {} toxic, {} clean (the report needs 20 of each)",
-                        s.holdout_toxic, s.holdout_clean
+                        "new labels in the scored holdout: {} toxic, {} clean (the report needs 20 of each){}",
+                        s.holdout_toxic,
+                        s.holdout_clean,
+                        if all_holdout { " — --all-holdout" } else { "" }
+                    );
+                    println!(
+                        "rows where the label overrules claude_said: {}",
+                        s.overruled
                     );
                 }
                 EvalAction::Report { baseline } => {
@@ -1300,6 +1325,15 @@ async fn main() -> Result<()> {
                     );
                     let names: Vec<&str> = loaded.iter().map(|(m, _)| m.as_str()).collect();
                     print!("{}", report::dev_pricing_note(&names));
+                    let meta = data::load_current_label_meta(&labels_path, &pool)?;
+                    print!(
+                        "{}",
+                        charcoal::cli::eval_classifiers::provenance_report::render_provenance(
+                            &charcoal::cli::eval_classifiers::provenance_report::provenance_stats(
+                                &loaded, &answers, &meta
+                            )
+                        )
+                    );
                     if let Some((_, recs)) = loaded.iter().find(|(m, _)| m == "s1-bundle") {
                         let ticked = data::load_current_reasons(&labels_path, &pool)?;
                         print!(

@@ -47,6 +47,60 @@ pub struct Label {
     /// absent on lines written before #407.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<String>,
+    /// CHAR-407: where an imported label came from, e.g.
+    /// `claude-filtered-high-confidence`. The report prints a caveat block
+    /// whenever labels with a provenance are scored. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+    /// CHAR-407: the answer an assistant suggested before the human decided.
+    /// Where it differs from `label`, the human overruled it: the hard cases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_said: Option<Truth>,
+}
+
+/// Provenance details of a post's current label (see [`Label`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LabelMeta {
+    pub provenance: Option<String>,
+    pub claude_said: Option<Truth>,
+}
+
+/// Each post's label provenance, from the newest label row whose hash
+/// matches the post's present text — the rule [`load_current_labels`] uses,
+/// so provenance never outlives the answer it describes. Posts whose current
+/// row has neither field are left out.
+pub fn load_current_label_meta(
+    path: &Path,
+    pool: &[FixtureRow],
+) -> Result<HashMap<String, LabelMeta>> {
+    let present: HashMap<&str, String> = pool
+        .iter()
+        .map(|r| (r.id.as_str(), content_hash(&r.content)))
+        .collect();
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut out = HashMap::new();
+    for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        let label: Label = serde_json::from_str(l)
+            .with_context(|| format!("{} line {}", path.display(), i + 1))?;
+        if present.get(label.id.as_str()) == Some(&label.content_hash) {
+            if label.provenance.is_none() && label.claude_said.is_none() {
+                out.remove(&label.id);
+            } else {
+                out.insert(
+                    label.id,
+                    LabelMeta {
+                        provenance: label.provenance,
+                        claude_said: label.claude_said,
+                    },
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn load_pool(path: &Path) -> Result<Vec<FixtureRow>> {

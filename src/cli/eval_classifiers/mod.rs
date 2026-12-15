@@ -8,6 +8,7 @@ pub mod import;
 pub mod labelling;
 pub mod metrics;
 pub mod models;
+pub mod provenance_report;
 pub mod reason_report;
 pub mod reasons;
 pub mod report;

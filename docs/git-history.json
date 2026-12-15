@@ -1,5 +1,13 @@
 [
   {
+    "hash": "c5e49ca5076bf8c9dabc98d5e9756be010a03f79",
+    "short_hash": "c5e49ca",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:56:59-08:00",
+    "message": "test(CHAR-407): kill importer mutation survivors\n\nScrub count covers parent and note, re-import with new reasons appends a\nlabel rather than refusing, and holdout counts per class are exact.\ncargo-mutants on import.rs: all viable mutants caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
     "hash": "08dda47bb99a51e2c1944ca8c5b9bbe028c81ed4",
     "short_hash": "08dda47",
     "author": "Bryan Guffey",

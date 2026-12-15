@@ -434,6 +434,10 @@ pub fn merge_labels(
             // the row carries it — is what this answer describes.
             content_hash: content_hash(pool_content),
             reasons,
+            // A relabel through `label` is the human's own answer, with no
+            // assistant suggestion behind it.
+            provenance: None,
+            claude_said: None,
         };
         // Even two agreeing answers are an error: the human should fix the
         // file rather than have the last one silently win on reload.

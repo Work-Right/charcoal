@@ -14849,6 +14849,50 @@
       "created_at": "2026-12-15T13:33:46.652940-08:00",
       "updated_at": "2026-12-15T13:33:46.652940-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"08dda47\",\"confidence\":80,\"files\":[\"src/cli/eval_classifiers/import.rs\"]}"
+    },
+    {
+      "id": 1360,
+      "change_id": "a30f2058-63c0-4fa2-b3e2-931f4f9682d6",
+      "node_type": "outcome",
+      "title": "Importer built: validated, scrubbed, fuzzed, mutation-clean; waiting for Bryan's CSV",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T13:58:03.941806-08:00",
+      "updated_at": "2026-12-15T13:58:03.941806-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"c5e49ca\",\"confidence\":85}"
+    },
+    {
+      "id": 1361,
+      "change_id": "a3da686c-c06d-49e0-a1e2-61db3fc8ed7f",
+      "node_type": "observation",
+      "title": "Bryan's 600+ labels are Claude-Desktop-filtered: only high-confidence posts from 3 heavily-targeted accounts, Bryan confirmed/overruled. Easy-case bias + anchoring.",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:00:42.531180-08:00",
+      "updated_at": "2026-12-15T14:00:42.531180-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":90}"
+    },
+    {
+      "id": 1362,
+      "change_id": "8ca1d83f-529b-43e0-a40a-46b027141f9e",
+      "node_type": "decision",
+      "title": "Count all imported labels as holdout, tag provenance, add optional claude_said column; report caveat + overruled-subset accuracy",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:00:42.551746-08:00",
+      "updated_at": "2026-12-15T14:00:42.551746-08:00",
+      "metadata_json": "{\"branch\":\"sesh/list-open-issues-for-comparison\",\"confidence\":80}"
+    },
+    {
+      "id": 1363,
+      "change_id": "9adf1634-44da-474a-9272-1b4a11cb2343",
+      "node_type": "decision",
+      "title": "Imported Claude-filtered labels: all count as holdout via explicit --all-holdout, provenance tag + caveat block, optional claude_said column with overruled-subset accuracy (parent session's reversible call, 2026-12-15)",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:01:01.171581-08:00",
+      "updated_at": "2026-12-15T14:01:01.171581-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"confidence\":80}"
     }
   ],
   "edges": [
@@ -30306,6 +30350,61 @@
       "weight": 1.0,
       "rationale": "result",
       "created_at": "2026-12-15T13:32:58.183707-08:00"
+    },
+    {
+      "id": 1416,
+      "from_node_id": 1353,
+      "to_node_id": 1359,
+      "from_change_id": "b80606b4-6a9c-41ff-b51a-a0ae7a488035",
+      "to_change_id": "4ea68fb2-a1a0-4b1a-b5b0-4887abf0f8ce",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "follow-on in same PR",
+      "created_at": "2026-12-15T13:58:07.883689-08:00"
+    },
+    {
+      "id": 1417,
+      "from_node_id": 1359,
+      "to_node_id": 1360,
+      "from_change_id": "4ea68fb2-a1a0-4b1a-b5b0-4887abf0f8ce",
+      "to_change_id": "a30f2058-63c0-4fa2-b3e2-931f4f9682d6",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "result",
+      "created_at": "2026-12-15T13:58:07.890674-08:00"
+    },
+    {
+      "id": 1418,
+      "from_node_id": 1348,
+      "to_node_id": 1361,
+      "from_change_id": "6b1c1cf7-0f32-425f-aad7-3330f77c4c91",
+      "to_change_id": "a3da686c-c06d-49e0-a1e2-61db3fc8ed7f",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "affects S1 eval validity",
+      "created_at": "2026-12-15T14:00:42.537322-08:00"
+    },
+    {
+      "id": 1419,
+      "from_node_id": 1348,
+      "to_node_id": 1362,
+      "from_change_id": "6b1c1cf7-0f32-425f-aad7-3330f77c4c91",
+      "to_change_id": "8ca1d83f-529b-43e0-a40a-46b027141f9e",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "how to score a filtered label set",
+      "created_at": "2026-12-15T14:00:42.557318-08:00"
+    },
+    {
+      "id": 1420,
+      "from_node_id": 1360,
+      "to_node_id": 1363,
+      "from_change_id": "a30f2058-63c0-4fa2-b3e2-931f4f9682d6",
+      "to_change_id": "9adf1634-44da-474a-9272-1b4a11cb2343",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "parent revised import rules",
+      "created_at": "2026-12-15T14:01:11.781432-08:00"
     }
   ],
   "documents": [
