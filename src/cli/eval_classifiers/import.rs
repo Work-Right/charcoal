@@ -485,7 +485,9 @@ mod props {
             let (posts, labels, s) = plan(&file, &[], &HashMap::new(), &HashMap::new()).unwrap();
             prop_assert_eq!((posts.len(), labels.len(), s.unchanged), (rows.len(), rows.len(), 0));
             prop_assert_eq!(s.toxic + s.clean, rows.len());
-            prop_assert!(s.holdout_toxic <= s.toxic && s.holdout_clean <= s.clean);
+            let held = |t: Truth| file.rows.iter()
+                .filter(|r| r.truth == t && crate::cli::eval_classifiers::labelling::in_holdout(&r.id)).count();
+            prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (held(Truth::Toxic), held(Truth::Clean)));
 
             // Simulate the import having happened.
             let pool: Vec<super::super::data::FixtureRow> = file.rows.iter().map(|r| serde_json::from_value(
@@ -501,11 +503,38 @@ mod props {
             let mut changed = file.clone();
             changed.rows[i].content.push_str(" edited");
             prop_assert!(plan(&changed, &pool, &current, &reasons).is_err());
+            // Same answer with different reasons: a new label row, not an error.
+            if file.rows[i].truth == Truth::Toxic {
+                let mut reasoned = file.clone();
+                reasoned.rows[i].reasons = if file.rows[i].reasons == ["threat"] {
+                    vec!["mockery".into()]
+                } else {
+                    vec!["threat".into()]
+                };
+                let (p, l, _) = plan(&reasoned, &pool, &current, &reasons).unwrap();
+                prop_assert_eq!((p.len(), l.len()), (0, 1));
+            }
             let mut relabelled = file.clone();
             relabelled.rows[i].truth = match relabelled.rows[i].truth { Truth::Toxic => Truth::Clean, Truth::Clean => Truth::Toxic };
             relabelled.rows[i].reasons.clear();
             prop_assert!(plan(&relabelled, &pool, &current, &reasons).is_err());
         }
+    }
+
+    /// Requirement: the scrub count covers PII in ANY of text, parent and
+    /// note, and counts a row once however many fields changed.
+    #[test]
+    fn scrub_count_covers_every_field() {
+        let f = |row: &str| {
+            parse_csv(format!("id,parent_text,text,label,note\n{row}\n").as_bytes())
+                .unwrap()
+                .scrubbed_rows
+        };
+        assert_eq!(f("a,hi @x.bsky.social,ok,clean,"), 1);
+        assert_eq!(f("a,,ok,clean,did:plc:abc"), 1);
+        assert_eq!(f("a,,@x.bsky.social,clean,"), 1);
+        assert_eq!(f("a,@x.bsky.social,@y.bsky.social,clean,did:plc:z"), 1);
+        assert_eq!(f("a,hi,ok,clean,fine"), 0);
     }
 
     /// Requirement: an empty file, or one missing a required column, is
