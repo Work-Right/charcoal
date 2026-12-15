@@ -380,11 +380,13 @@ mod tests {
         assert_eq!(width("mockery"), header, "{out}");
     }
 
+    /// Requirement: the S1 pricing note shows when, and only when, an S1
+    /// model is in the report.
     #[test]
     fn the_dev_pricing_note_appears_only_for_s1() {
         use crate::cli::eval_classifiers::report::dev_pricing_note;
         assert_eq!(dev_pricing_note(&["cope-b"]), "");
-        assert!(dev_pricing_note(&["cope-b", "s1-bundle"]).contains("free for development"));
-        assert!(dev_pricing_note(&["s1-master"]).contains("free for development"));
+        assert!(dev_pricing_note(&["cope-b", "s1-bundle"]).contains("first 2T tokens are free"));
+        assert!(dev_pricing_note(&["s1-master"]).contains("first 2T tokens are free"));
     }
 }
