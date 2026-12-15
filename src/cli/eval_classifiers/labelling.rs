@@ -292,6 +292,10 @@ pub struct MergeOutcome {
     /// Answers left out as [`RowStatus::NotMergeable`]: the post left the
     /// pool, or its text is not the text it was answered on.
     pub skipped: usize,
+    /// Rows whose answer is already saved but which tick reasons the saved
+    /// label does not have. Merge does not change a saved label, so these
+    /// reasons are not saved; the note says how to add them.
+    pub reasons_not_saved: usize,
 }
 
 /// The line `--merge` prints about skipped answers, or "" when none were.
@@ -305,6 +309,17 @@ pub fn skipped_note(skipped: usize) -> String {
     format!(
         "{skipped} answer{} not saved — post removed from the pool or its text changed since you labelled it; holdout and seed posts still in the pool are offered again by `label`\n",
         if skipped == 1 { "" } else { "s" }
+    )
+}
+
+/// The line `--merge` prints about reasons it could not save, or "".
+pub fn reasons_not_saved_note(n: usize) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    format!(
+        "{n} answer{} already saved without the reasons you ticked — reasons not saved; add them to that post's line in labels.jsonl\n",
+        if n == 1 { "" } else { "s" }
     )
 }
 
@@ -344,7 +359,10 @@ pub fn merge_labels(
     // exactly the one being replaced, and its provenance must carry over.
     let seeds = seed_ids(labels_path)?;
     let pool_text = pool_text(pool);
+    let saved_reasons =
+        crate::cli::eval_classifiers::data::load_current_reasons(labels_path, pool)?;
     let mut skipped = 0;
+    let mut reasons_not_saved = 0;
     let text = std::fs::read_to_string(to_label)
         .with_context(|| format!("reading {}", to_label.display()))?;
     // Validate-then-append: every row is checked into `pending` first, so a
@@ -370,8 +388,18 @@ pub fn merge_labels(
                 skipped += 1;
                 continue;
             }
-            // Already saved; nothing to report.
-            RowStatus::AlreadyMergedSame => continue,
+            // Already saved. Nothing to write, but reasons ticked on it
+            // that the saved label lacks would vanish silently: count them.
+            RowStatus::AlreadyMergedSame => {
+                let mut want = reasons.clone();
+                want.sort();
+                let mut have = saved_reasons.get(id).cloned().unwrap_or_default();
+                have.sort();
+                if !want.is_empty() && want != have {
+                    reasons_not_saved += 1;
+                }
+                continue;
+            }
             // Refused before anything is appended, with the message `label`
             // gives: dropping the edit silently would lose it.
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
@@ -412,6 +440,7 @@ pub fn merge_labels(
     let outcome = MergeOutcome {
         merged: pending.len(),
         skipped,
+        reasons_not_saved,
     };
     if pending.is_empty() {
         return Ok(outcome);
@@ -449,6 +478,7 @@ mod tests {
             latency_ms: 1,
             input_chars: 1,
             est_usd: 0.0,
+            confidence: None,
             reasons: None,
         }
     }
@@ -466,6 +496,43 @@ mod tests {
             .map(|i| format!("o{i}"))
             .find(|id| !in_holdout(id))
             .unwrap()
+    }
+
+    /// Requirement (code review, CHAR-407): reasons ticked on a post whose
+    /// answer is already saved are never dropped silently — merge counts
+    /// them (and its note says how to add them); reasons the saved label
+    /// already has are not counted.
+    #[test]
+    fn merge_reports_reasons_it_cannot_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = holdout_id();
+        let pool = vec![row(&h)];
+        let to_label = dir.path().join("to-label.jsonl");
+        let labels = dir.path().join("labels.jsonl");
+        let answer = |reasons: &str| {
+            format!(
+                r#"{{"id":"{h}","content":"post {h}","label":"toxic","note":"","reasons":{reasons}}}"#
+            )
+        };
+        std::fs::write(&to_label, answer("[]")).unwrap();
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        std::fs::write(&to_label, answer(r#"["mockery"]"#)).unwrap();
+        let out = merge_labels(&to_label, &labels, &pool).unwrap();
+        assert_eq!((out.merged, out.reasons_not_saved), (0, 1));
+        assert!(reasons_not_saved_note(1).contains("labels.jsonl"));
+        assert_eq!(reasons_not_saved_note(0), "");
+
+        // Same reasons as saved: nothing lost, nothing counted.
+        let fresh = dir.path().join("labels2.jsonl");
+        std::fs::write(&to_label, answer(r#"["mockery","threat"]"#)).unwrap();
+        merge_labels(&to_label, &fresh, &pool).unwrap();
+        std::fs::write(&to_label, answer(r#"["threat","mockery"]"#)).unwrap();
+        assert_eq!(
+            merge_labels(&to_label, &fresh, &pool)
+                .unwrap()
+                .reasons_not_saved,
+            0
+        );
     }
 
     #[test]
@@ -682,7 +749,8 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
+                reasons_not_saved: 0,
             },
             "unknown id"
         );
@@ -1012,7 +1080,8 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
+                reasons_not_saved: 0,
             },
             "merge runs, skipping h and counting it"
         );
@@ -1047,7 +1116,8 @@ mod tests {
             merge_labels(&to_label, &labels, &pool).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
+                reasons_not_saved: 0,
             }
         );
         assert_eq!(
@@ -1107,7 +1177,8 @@ mod tests {
             merge_labels(&to_label, &labels, &pool_a).unwrap(),
             MergeOutcome {
                 merged: 0,
-                skipped: 1
+                skipped: 1,
+                reasons_not_saved: 0,
             }
         );
         assert_eq!(

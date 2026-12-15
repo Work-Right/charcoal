@@ -36,6 +36,35 @@ const S1_USD_PER_MILLION_TOKENS: f64 = 0.01;
 /// post retried several times, and leaves room for the pool to grow.
 const SYSTEMONE_MAX_REQUESTS: u64 = 5_000;
 
+/// Does this model send post text to a third party whose use was approved
+/// for LABELLED posts only? (CHAR-407: Bryan approved Parasail for labelled
+/// pool posts, 2026-12-15.) Every System One model counts; Part B models
+/// that call outside services belong here too.
+pub fn needs_labelled_only(name: &str) -> bool {
+    S1Mode::from_eval_name(name).is_some()
+}
+
+/// Refuse a run that would send unlabelled posts to such a model. Checked
+/// before any model is built, so nothing is sent.
+pub fn check_labelled_only(names: &[String], labelled_only: bool) -> Result<()> {
+    if labelled_only {
+        return Ok(());
+    }
+    let third_party: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| needs_labelled_only(n))
+        .collect();
+    if !third_party.is_empty() {
+        bail!(
+            "{} send posts to an outside service approved for labelled posts only; \
+             add --labelled-only",
+            third_party.join(", ")
+        );
+    }
+    Ok(())
+}
+
 /// The run's cap as the meter's ceiling. Never 0: a zero ceiling disables
 /// the backstop entirely.
 pub fn cap_cents(cap_usd: f64) -> u32 {
@@ -108,11 +137,7 @@ pub fn build_eval_model(name: &str, cap_usd: f64) -> Result<EvalModel> {
             let key = std::env::var(PARASAIL_KEY_ENV).with_context(|| {
                 format!("{PARASAIL_KEY_ENV} must be set for s1-master / s1-bundle")
             })?;
-            let mode = if name == "s1-master" {
-                S1Mode::Master
-            } else {
-                S1Mode::Bundle
-            };
+            let mode = S1Mode::from_eval_name(name).context("not an S1 model name")?;
             let meter = Arc::new(RequestMeter::new(
                 SYSTEMONE_MAX_REQUESTS,
                 cap_usd,
@@ -241,6 +266,26 @@ mod tests {
         let prices = crate::cli::eval_classifiers::cost::load_pricing(&p).unwrap();
         for m in KNOWN_MODELS {
             assert!(prices.contains_key(*m), "{m} missing from pricing.json");
+        }
+    }
+
+    proptest::proptest! {
+        // Invariant: a run is refused exactly when it is not labelled-only
+        // and names at least one third-party (S1) model.
+        #[test]
+        fn labelled_only_guard(
+            names in proptest::collection::vec(
+                proptest::sample::select(vec!["cope-b", "detoxify", "local-cope-b", "s1-master", "s1-bundle", "x"]),
+                0..6,
+            ),
+            labelled_only in proptest::bool::ANY,
+        ) {
+            let names: Vec<String> = names.into_iter().map(String::from).collect();
+            let third = names.iter().any(|n| n.starts_with("s1-"));
+            proptest::prop_assert_eq!(
+                check_labelled_only(&names, labelled_only).is_err(),
+                !labelled_only && third
+            );
         }
     }
 

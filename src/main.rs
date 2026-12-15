@@ -1143,6 +1143,7 @@ async fn main() -> Result<()> {
                     timeout_secs,
                     labelled_only,
                 } => {
+                    models::check_labelled_only(&names, labelled_only)?;
                     let prices = cost::load_pricing(&dir.join("pricing.json"))?;
                     let pool = if labelled_only {
                         let labels = data::load_current_labels(&labels_path, &pool)?;
@@ -1206,6 +1207,10 @@ async fn main() -> Result<()> {
                             labels_path.display()
                         );
                         print!("{}", labelling::skipped_note(out.skipped));
+                        print!(
+                            "{}",
+                            labelling::reasons_not_saved_note(out.reasons_not_saved)
+                        );
                     } else {
                         let per_model: Vec<_> = models::KNOWN_MODELS
                             .iter()

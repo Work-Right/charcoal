@@ -191,7 +191,7 @@ a **Full access** key; a read-only key gets 403 "inference not allowed"):
 
 ```
 PARASAIL_API_KEY="$(op read op://apikeys/parasail/credential)" \
-  cargo run --features web -- eval-classifiers run --models s1-master,s1-bundle,local-cope-b
+  cargo run --features web -- eval-classifiers run --labelled-only --models s1-master,s1-bundle,local-cope-b
 ```
 
 Each post is one request; every question is a `noul` question whose answer is
@@ -204,7 +204,9 @@ before sending it, and stops the model at the run's `--cap` or at 5,000
 requests, whichever comes first. A 600-post pool costs well under a cent.
 
 **Privacy.** Only labelled pool posts go to Parasail; Bryan approved Parasail
-for this eval (2026-12-15).
+for this eval (2026-12-15). `run` refuses an S1 model without
+`--labelled-only`, which sends a run's models only the posts that have a
+current label.
 
 - `s1-master` asks only your master policy (`gpu/cope-b-runpod/policy.txt`).
 - `s1-bundle` asks the master policy plus six reason policies in one request.

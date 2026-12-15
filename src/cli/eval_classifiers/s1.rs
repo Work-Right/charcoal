@@ -26,8 +26,10 @@ use crate::toxicity::classifier::{ClassifierVerdict, ToxicityClassifier};
 pub const S1_MODEL_ID: &str = "zentropi-ai/cope-b-s1";
 const MASTER_KEY: &str = "master";
 /// A `noul` answer is P(yes). Half-way is the natural cut; the eval compares
-/// models at their default operating point, and the report can revisit it
-/// now that real probabilities are saved.
+/// models at their default operating point. Each verdict's master
+/// probability is saved (`VerdictRecord::confidence`) so another cut can be
+/// studied later; the cut is part of the policy version, so changing it
+/// re-judges cached verdicts.
 pub const S1_THRESHOLD: f64 = 0.5;
 
 /// S1's standard framing for a policy question (Zentropi model card). The
@@ -79,11 +81,11 @@ fn instructions_for(policy: &str) -> String {
 }
 
 /// A stable version for a question set. Any change to the transport, model,
-/// framing, a key or a policy changes it, which is what makes the verdict
+/// threshold, framing, a key or a policy changes it, which is what makes the verdict
 /// cache re-judge. (The "systemone" tag keeps old multilabel verdicts,
 /// judged a different way, from ever counting as current.)
 fn version_of(questions: &[NoulQuestion]) -> String {
-    let mut s = format!("systemone\0{S1_MODEL_ID}\0");
+    let mut s = format!("systemone\0{S1_MODEL_ID}\0{S1_THRESHOLD}\0");
     for q in questions {
         s.push_str(&q.name);
         s.push('\0');
@@ -123,6 +125,13 @@ impl S1Mode {
             S1Mode::Master => MASTER_VERSION.as_str(),
             S1Mode::Bundle => BUNDLE_VERSION.as_str(),
         }
+    }
+
+    /// The mode an eval model name selects, if it is an S1 model.
+    pub fn from_eval_name(name: &str) -> Option<Self> {
+        [S1Mode::Master, S1Mode::Bundle]
+            .into_iter()
+            .find(|m| m.eval_name() == name)
     }
 
     pub fn eval_name(self) -> &'static str {
@@ -350,6 +359,17 @@ mod props {
     }
 
     proptest! {
+        // Invariant: only the two S1 eval names select a mode, and each
+        // selects its own.
+        #[test]
+        fn eval_names_select_their_mode(other in "[a-z0-9-]{0,12}") {
+            for m in [S1Mode::Master, S1Mode::Bundle] {
+                prop_assert_eq!(S1Mode::from_eval_name(m.eval_name()), Some(m));
+            }
+            prop_assume!(other != "s1-master" && other != "s1-bundle");
+            prop_assert_eq!(S1Mode::from_eval_name(&other), None);
+        }
+
         // Invariant: the version changes whenever any question's name or
         // text changes, so an edited reason re-judges cached verdicts.
         #[test]

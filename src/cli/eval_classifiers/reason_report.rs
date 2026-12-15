@@ -199,6 +199,7 @@ mod tests {
                 latency_ms: 1,
                 input_chars: 1,
                 est_usd: 0.0,
+                confidence: None,
                 reasons: Some(ReasonSet { answers, complete }),
             },
         )

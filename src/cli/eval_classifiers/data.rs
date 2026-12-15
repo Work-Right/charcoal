@@ -462,6 +462,7 @@ mod tests {
             latency_ms: 1,
             input_chars: 4,
             est_usd: 0.0,
+            confidence: None,
             reasons: None,
         };
         let recs: HashMap<String, _> = [("kept".to_string(), rec)].into();

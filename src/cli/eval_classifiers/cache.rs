@@ -30,6 +30,12 @@ pub struct VerdictRecord {
     pub input_chars: usize,
     /// Estimated spend for this post, from pricing.json.
     pub est_usd: f64,
+    /// The backend's own confidence/probability for this verdict, kept so a
+    /// threshold can be studied later without re-asking (CHAR-407: S1's is
+    /// P(master policy met)). Its meaning differs by model; `None` on errors
+    /// and on every line written before CHAR-407.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
     /// #407: the reason families S1's bundle answered for this post. `None`
     /// for models without reasons, and in every line written before #407.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +73,7 @@ impl VerdictRecord {
             latency_ms: v.latency_ms,
             input_chars: content.chars().count(),
             est_usd,
+            confidence: Some(v.confidence),
             reasons: None,
         }
     }
@@ -90,6 +97,7 @@ impl VerdictRecord {
             latency_ms: 0,
             input_chars: content.chars().count(),
             est_usd,
+            confidence: None,
             reasons: None,
         }
     }

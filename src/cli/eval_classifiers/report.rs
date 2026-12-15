@@ -290,6 +290,7 @@ mod tests {
                     latency_ms: 10 + i as u32,
                     input_chars: 400,
                     est_usd: 0.0,
+                    confidence: None,
                     reasons: None,
                 };
                 (id, r)
