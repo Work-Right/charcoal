@@ -1,0 +1,4 @@
+id,parent_text,text,label,reasons,claude_said
+bg-0001,,"@user you are a clown [link]",toxic,"mockery,pile_on",toxic
+bg-0002,"@user said this about [did]","fair point, thanks @user",clean,,clean
+bg-0003,,"wow, great take",clean,,

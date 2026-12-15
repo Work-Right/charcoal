@@ -640,6 +640,59 @@ mod props {
         }
     }
 
+    proptest! {
+        // Invariant: the placeholders the labelling export uses (@user,
+        // [link], [did]) are never touched by the backstop scrub, wherever
+        // they sit among ordinary words and punctuation, so they are not
+        // counted as scrub changes.
+        #[test]
+        fn export_placeholders_are_left_alone(
+            parts in prop::collection::vec(prop_oneof![
+                Just("@user".to_string()), Just("[link]".to_string()), Just("[did]".to_string()),
+                "[a-zA-Z0-9]{1,10}",
+            ], 1..20),
+            seps in prop::collection::vec(prop_oneof![Just(" "), Just(", "), Just(". "), Just("! "), Just("\n"), Just(": ")], 20),
+        ) {
+            let mut text = String::new();
+            for (p, sep) in parts.iter().zip(&seps) {
+                text.push_str(p);
+                text.push_str(sep);
+            }
+            prop_assert_eq!(scrub_pii(&text), text);
+        }
+    }
+
+    /// Requirement: the exact export layout (id,parent_text,text,label,
+    /// reasons,claude_said; no note column; reasons one quoted field;
+    /// claude_said sometimes blank) imports cleanly, with no scrub changes
+    /// for the export's own placeholders.
+    #[test]
+    fn the_desktop_export_layout_imports() {
+        let csv = "id,parent_text,text,label,reasons,claude_said\n\
+                   bg-0001,,\"@user you are a clown [link]\",toxic,\"mockery,pile_on\",toxic\n\
+                   bg-0002,\"@user said this about [did]\",\"fair point, thanks @user\",clean,,clean\n\
+                   bg-0003,,\"wow, great take\",clean,,\n\
+                   bg-0004,,\"lol ok\",toxic,,clean\n";
+        let f = parse_csv(csv.as_bytes()).unwrap();
+        assert_eq!(f.scrubbed_rows, 0);
+        assert_eq!(f.rows.len(), 4);
+        assert_eq!(f.rows[0].reasons, vec!["mockery", "pile_on"]);
+        assert_eq!(f.rows[0].content, "@user you are a clown [link]");
+        assert_eq!(
+            f.rows[1].content,
+            "[Parent post]: @user said this about [did]\n\n[Reply]: fair point, thanks @user"
+        );
+        assert_eq!(f.rows[2].claude_said, None);
+        assert_eq!(f.rows[3].claude_said, Some(Truth::Clean));
+        assert!(f.rows.iter().all(|r| r.note.is_none()));
+        let bad = "id,parent_text,text,label,reasons,claude_said\nbg-9,,hi,clean,,maybe\n";
+        let err = format!("{:#}", parse_csv(bad.as_bytes()).unwrap_err());
+        assert!(
+            err.contains("row 1 (bg-9)") && err.contains("claude_said"),
+            "{err}"
+        );
+    }
+
     /// Requirement: the scrub count covers PII in ANY of text, parent and
     /// note, and counts a row once however many fields changed.
     #[test]

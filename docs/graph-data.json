@@ -14904,6 +14904,17 @@
       "created_at": "2026-12-15T14:04:07.396379-08:00",
       "updated_at": "2026-12-15T14:04:07.396379-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"5594954\",\"confidence\":85}"
+    },
+    {
+      "id": 1365,
+      "change_id": "de8c608a-c19a-4c00-a1b7-d340847f2623",
+      "node_type": "outcome",
+      "title": "Provenance/overruled features done, pushed to PR #177; waiting for Bryan's CSV to import+run",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:28:12.228158-08:00",
+      "updated_at": "2026-12-15T14:28:12.228158-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"a2a0c70\",\"confidence\":85}"
     }
   ],
   "edges": [
@@ -30416,6 +30427,28 @@
       "weight": 1.0,
       "rationale": "parent revised import rules",
       "created_at": "2026-12-15T14:01:11.781432-08:00"
+    },
+    {
+      "id": 1421,
+      "from_node_id": 1363,
+      "to_node_id": 1364,
+      "from_change_id": "9adf1634-44da-474a-9272-1b4a11cb2343",
+      "to_change_id": "ee706ea5-7822-4605-b4ec-619d8749cdbf",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "implementation",
+      "created_at": "2026-12-15T14:28:12.205920-08:00"
+    },
+    {
+      "id": 1422,
+      "from_node_id": 1364,
+      "to_node_id": 1365,
+      "from_change_id": "ee706ea5-7822-4605-b4ec-619d8749cdbf",
+      "to_change_id": "de8c608a-c19a-4c00-a1b7-d340847f2623",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "result",
+      "created_at": "2026-12-15T14:28:16.576611-08:00"
     }
   ],
   "documents": [

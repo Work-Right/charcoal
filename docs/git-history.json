@@ -1,5 +1,13 @@
 [
   {
+    "hash": "a2a0c7052c17908929104801cf045e9aa4178fef",
+    "short_hash": "a2a0c70",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:27:11-08:00",
+    "message": "test(CHAR-407): kill provenance-report mutation survivors\n\nOVERRULED block counts, the none case, per-model rate lines, and the\nlabel-meta loader's missing-file vs read-error split are now asserted.\nTargeted cargo-mutants: 20/20 caught. Only main -> Ok(()) survives\n(CLI wiring, outside lib tests).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
     "hash": "559495435bb3cb1461deb295fac786670e3dc148",
     "short_hash": "5594954",
     "author": "Bryan Guffey",
