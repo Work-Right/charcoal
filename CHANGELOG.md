@@ -37,12 +37,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   cost to date is over the $2.00 onboarding target. The figure is the app's own meter — a lower bound
   that excludes the idle time RunPod bills per worker — and is labelled so.
   A scan refused by the Stage-2 identity probe still records what it spent.
-- #407 — CoPE-B-S1 in the classifier eval, with reasons. New eval models
-  `s1-master` and `s1-bundle` call Zentropi's hosted multilabel API. The
-  master policy still decides; six reason families (personal attack, identity
-  hate, mockery, threat, pile-on, bad faith) explain each flag. Labels can
-  carry ticked reasons, and the report scores how well S1's reasons match
-  them. Eval-only: production is unchanged.
+- CHAR-407 — CoPE-B-S1 in the classifier eval, with reasons. New eval models
+  `s1-master` and `s1-bundle` run Zentropi's CoPE-B-S1 on Parasail through a
+  generic System One client (`system_one.rs`), which Jev and Clef will reuse
+  for CHAR-404 Part B. The first design called Zentropi's hosted multilabel
+  API, which rate-limited it to a standstill in October 2026; System One also
+  returns real probabilities. The master policy still decides; six reason
+  families (personal attack, identity hate, mockery, threat, pile-on, bad
+  faith) explain each flag. Every request is metered as billed, retries
+  included, and capped client-side. `run --labelled-only` sends only labelled
+  posts, and S1 models refuse to run without it, because Parasail is approved
+  for labelled posts only. Labels can carry ticked reasons, and the report
+  scores how well S1's reasons match them. Eval-only: production is unchanged.
 - #404 — `charcoal eval-classifiers`: compares classifiers (today CoPE-B and
   Detoxify; Jev, Clef and Strands Decider follow in Part B) on the same posts.
   Headline false-alarm and miss rates come from a fixed hash-chosen holdout;
