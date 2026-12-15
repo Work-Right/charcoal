@@ -234,10 +234,9 @@ impl RequestMeter {
             });
         }
         let cost = usd_for(est_tokens, self.usd_per_million_tokens);
-        // Written so a NaN total also refuses (fail closed).
-        if (s.spent_usd + cost).partial_cmp(&self.cap_usd) == Some(std::cmp::Ordering::Greater)
-            || (s.spent_usd + cost).is_nan()
-        {
+        // Never NaN: `new` cleans the cap and price, so spend and cost are
+        // finite or +inf, and +inf correctly refuses.
+        if s.spent_usd + cost > self.cap_usd {
             return Err(SystemOneCapReached {
                 what: format!(
                     "${:.6} spent, next request ~${cost:.6}, cap ${:.4}",
@@ -600,6 +599,18 @@ mod props {
             prop_assert_eq!(admitted, m.requests());
         }
 
+        // Invariant: spending exactly up to the cap is allowed (as in the
+        // run budget), so free requests pass even under a $0 cap, until the
+        // request cap stops them.
+        #[test]
+        fn free_requests_pass_a_zero_cap(max in 0u64..20, est in 0u64..1_000_000) {
+            let m = RequestMeter::new(max, 0.0, 0.0);
+            for _ in 0..max {
+                prop_assert!(m.admit(est).is_ok());
+            }
+            prop_assert!(m.admit(est).is_err());
+        }
+
         // Invariant: settling with the real token count leaves spend equal to
         // what the real counts cost; unknown usage keeps the estimate.
         #[test]
@@ -613,11 +624,12 @@ mod props {
             prop_assert!((m.spent_usd() - want).abs() <= 1e-9 * want.max(1.0));
         }
 
-        // Invariant: the token estimate is never below the byte count (the
-        // most tokens a byte-level tokenizer can make), plus headroom.
+        // Invariant: the token estimate is exactly the byte count (the most
+        // tokens a byte-level tokenizer can make) plus 64 for special tokens:
+        // never below the bound, and not inflated past it.
         #[test]
         fn token_estimate_is_an_upper_bound(bytes in 0usize..10_000_000) {
-            prop_assert!(estimate_tokens(bytes) >= bytes as u64 + 64);
+            prop_assert_eq!(estimate_tokens(bytes), bytes as u64 + 64);
         }
 
         // Invariant: when every reported count is within the estimate, the

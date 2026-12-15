@@ -14816,6 +14816,17 @@
       "created_at": "2026-12-15T12:48:00.703022-08:00",
       "updated_at": "2026-12-15T12:48:00.703022-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"confidence\":90}"
+    },
+    {
+      "id": 1357,
+      "change_id": "2f6919e8-8a6f-493b-b5bb-3d6b15caafc9",
+      "node_type": "action",
+      "title": "Fixed /code-review + Codex findings (labelled-only guard in code, saved probability, upper-bound token estimate, budget true-up, reasons merged); opened PR #177",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T13:09:21.501312-08:00",
+      "updated_at": "2026-12-15T13:09:21.501312-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"2ea0624\",\"confidence\":85}"
     }
   ],
   "edges": [
@@ -30251,6 +30262,17 @@
       "weight": 1.0,
       "rationale": "finding during run",
       "created_at": "2026-12-15T12:48:02.277819-08:00"
+    },
+    {
+      "id": 1414,
+      "from_node_id": 1355,
+      "to_node_id": 1357,
+      "from_change_id": "8e082f23-e82a-4dd9-b406-cfaf2b5f206e",
+      "to_change_id": "2f6919e8-8a6f-493b-b5bb-3d6b15caafc9",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "review round",
+      "created_at": "2026-12-15T13:09:30.651907-08:00"
     }
   ],
   "documents": [

@@ -1062,9 +1062,15 @@ mod tests {
     async fn the_next_model_is_sized_from_metered_spend() {
         let dir = tempfile::tempdir().unwrap();
         let pool = vec![row("a", "x")];
-        let prices: HashMap<String, Price> =
-            [("a".into(), priced(0.01)), ("b".into(), priced(0.01))].into();
-        let names = vec!["a".to_string(), "b".to_string()];
+        let prices: HashMap<String, Price> = [
+            ("z".into(), priced(0.01)),
+            ("a".into(), priced(0.01)),
+            ("b".into(), priced(0.01)),
+        ]
+        .into();
+        // z runs first so the budget already holds spend when a starts: the
+        // true-up must count only a's own reservation.
+        let names = vec!["z".to_string(), "a".to_string(), "b".to_string()];
         let plan = RunPlan {
             pool: &pool,
             dir: dir.path(),
@@ -1086,7 +1092,7 @@ mod tests {
                 let mut m = EvalModel::from(Arc::new(Fake::new()) as Arc<dyn ToxicityClassifier>);
                 if name == "a" {
                     m.meter = Some(Arc::clone(&meter));
-                } else {
+                } else if name == "b" {
                     committed_for_b = Some(committed);
                 }
                 Ok(m)
@@ -1096,9 +1102,10 @@ mod tests {
         .await
         .unwrap();
         let c = committed_for_b.unwrap();
+        // z's $0.01 plus a's real $0.40.
         assert!(
-            (c - 0.40).abs() < 1e-9,
-            "b was sized from ${c}, not the real $0.40"
+            (c - 0.41).abs() < 1e-9,
+            "b was sized from ${c}, not the real $0.41"
         );
     }
 

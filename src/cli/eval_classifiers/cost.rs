@@ -154,6 +154,7 @@ impl Budget {
             return;
         }
         let extra = actual_usd - reserved_usd;
+        // (`>=` would add 0.0 — same result; an equivalent mutant.)
         if extra > 0.0 {
             self.spent_usd += extra;
         }
