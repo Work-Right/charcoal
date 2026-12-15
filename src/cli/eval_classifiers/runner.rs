@@ -269,7 +269,7 @@ pub async fn run_model_with_reasons(
             }
             // The backend's REAL cost meter tripped: stop, record nothing for
             // this batch (it was refused, not judged).
-            Ok(Err(e)) if e.downcast_ref::<CostCeilingExceeded>().is_some() => {
+            Ok(Err(e)) if is_cap_stop(&e) => {
                 stats.stopped_at_cap = true;
                 break;
             }
@@ -319,6 +319,15 @@ pub async fn run_model_with_reasons(
         }
     }
     Ok(stats)
+}
+
+/// Did the backend refuse because a REAL spend meter tripped? Either the
+/// RunPod GPU-seconds meter or a System One request/spend cap. Both mean
+/// "stop this model", not "record an error for this post".
+fn is_cap_stop(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<CostCeilingExceeded>().is_some()
+        || e.downcast_ref::<super::system_one::SystemOneCapReached>()
+            .is_some()
 }
 
 /// May a call estimated at `usd` go ahead? The budget must cover it, AND a
@@ -468,6 +477,8 @@ mod tests {
         fail_on: Option<&'static str>,
         hang_on: Option<&'static str>,
         capped_on: Option<&'static str>,
+        /// The cap that trips at `capped_on` is System One's, not RunPod's.
+        system_one_cap: bool,
         policy: &'static str,
         reported_model: &'static str,
         probe_fails: bool,
@@ -483,6 +494,7 @@ mod tests {
                 fail_on: None,
                 hang_on: None,
                 capped_on: None,
+                system_one_cap: false,
                 policy: "p-1",
                 reported_model: "fake-1",
                 probe_fails: false,
@@ -499,6 +511,12 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
             if self.capped_on.is_some_and(|c| content.contains(c)) {
+                if self.system_one_cap {
+                    return Err(super::super::system_one::SystemOneCapReached {
+                        what: "test".into(),
+                    }
+                    .into());
+                }
                 return Err(CostCeilingExceeded {
                     est_cents: 100,
                     ceiling_cents: 100,
@@ -912,6 +930,36 @@ mod tests {
         assert!(s.stopped_at_cap);
         assert_eq!(s.judged, 1);
         assert_eq!(model.calls.load(Ordering::SeqCst), 2, "c was never sent");
+    }
+
+    /// Requirement (CHAR-407): a System One client's request/spend cap stops
+    /// the model exactly like the RunPod meter: the refused post is not
+    /// recorded and nothing after it is sent.
+    #[tokio::test]
+    async fn a_system_one_cap_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = vec![row("a", "bad"), row("b", "capped"), row("c", "bad")];
+        let model = Fake {
+            capped_on: Some("capped"),
+            system_one_cap: true,
+            ..Fake::new()
+        };
+        let mut budget = Budget::new(1.0);
+        let s = run_model(
+            "m",
+            &model,
+            &pool,
+            dir.path(),
+            &Price::default(),
+            &mut budget,
+            T,
+        )
+        .await
+        .unwrap();
+        assert!(s.stopped_at_cap);
+        assert_eq!(s.judged, 1);
+        assert_eq!(model.calls.load(Ordering::SeqCst), 2, "c was never sent");
+        assert!(!load(dir.path(), "m").unwrap().contains_key("b"));
     }
 
     /// Final review fix 1: a probe is a paid GPU wake-up. When every post is

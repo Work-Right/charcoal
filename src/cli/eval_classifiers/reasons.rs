@@ -24,7 +24,10 @@ pub const REASON_KEYS: [&str; 6] = [
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReasonAnswer {
     pub fired: bool,
-    /// The hosted API's confidence in its own answer (0.5–1.0), not P(true).
+    /// S1's probability that this family's policy is met (System One
+    /// `noul`). Verdicts saved by the old hosted multilabel client held its
+    /// 0.5–1.0 confidence instead; their policy version differs, so they
+    /// are never current alongside these.
     pub confidence: f32,
 }
 

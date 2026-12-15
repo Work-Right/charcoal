@@ -184,9 +184,27 @@ the two lines with the same id.
 
 ## CoPE-B-S1 and reasons (#407)
 
-Two more models call Zentropi's hosted CoPE-B-S1 with `ZENTROPI_API_KEY`.
-The hosted API is free for development, so they are priced $0 and keep running
-after a paid model reaches the cap.
+Two more models run Zentropi's CoPE-B-S1 on Parasail, through the System One
+API (`src/cli/eval_classifiers/system_one.rs`, the client Jev and Clef will
+reuse for #404 Part B). Set `PARASAIL_API_KEY` (1Password: `apikeys/parasail`,
+a **Full access** key; a read-only key gets 403 "inference not allowed"):
+
+```
+PARASAIL_API_KEY="$(op read op://apikeys/parasail/credential)" \
+  cargo run --features web -- eval-classifiers run --models s1-master,s1-bundle,local-cope-b
+```
+
+Each post is one request; every question is a `noul` question whose answer is
+the probability that the post meets that policy. 0.5 or more counts as yes.
+
+**Cost.** S1's first two trillion tokens are free (Zentropi, 2026-11-04), but
+the harness cannot see a free tier, so it meters S1 as billed at $0.01 per
+million tokens. A client-side meter reserves every attempt, retries included,
+before sending it, and stops the model at the run's `--cap` or at 5,000
+requests, whichever comes first. A 600-post pool costs well under a cent.
+
+**Privacy.** Only labelled pool posts go to Parasail; Bryan approved Parasail
+for this eval (2026-12-15).
 
 - `s1-master` asks only your master policy (`gpu/cope-b-runpod/policy.txt`).
 - `s1-bundle` asks the master policy plus six reason policies in one request.
