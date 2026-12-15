@@ -1,5 +1,13 @@
 [
   {
+    "hash": "bf881eda62f35e102614b64442a708c5c28f10ef",
+    "short_hash": "bf881ed",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:25:58-08:00",
+    "message": "merge(CHAR-407): bring in the unmerged S1 eval design branch\n\nfeat/407-cope-b-s1-design (4841413) was reviewed but never PR'd. It holds the\nreason families, reasons on labels, the reason report and an S1 client for\nZentropi's hosted /v1/multilabel API. Merged whole rather than ported so its\nhistory and tests come along; the transport is replaced next.\n\nConflicts: KNOWN_MODELS and pricing.json gain both local-cope-b (#437) and\ns1-master/s1-bundle; local-cope-b now returns an EvalModel.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 0
+  },
+  {
     "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
     "short_hash": "e6644b0",
     "author": "Bryan Guffey",
