@@ -1,5 +1,13 @@
 [
   {
+    "hash": "32a0ae73cad191e0484e81d68097e75d931e9d43",
+    "short_hash": "32a0ae7",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:39:46-08:00",
+    "message": "test(CHAR-407): pin the Claude Desktop export layout\n\nid,parent_text,text,label,reasons,claude_said with no note column, reasons\nas one quoted field and claude_said sometimes blank imports cleanly; the\nexport's placeholders (@user, [link], [did]) are never touched by the\nbackstop scrub (property test), so they are not counted as changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
     "hash": "a2a0c7052c17908929104801cf045e9aa4178fef",
     "short_hash": "a2a0c70",
     "author": "Bryan Guffey",

@@ -7,39 +7,58 @@
 //! `fuzz/fuzz_targets/import_csv.rs`).
 //!
 //! Columns, by name (order free, header case ignored):
-//! `id`, `text`, `label` required; `parent_text`, `reasons`, `note`,
-//! `claude_said` optional.
+//! `id`, `kind`, `text`, `label` required; `parent_text`, `reasons`, `note`,
+//! `claude_said`, `claude_category`, `claude_confidence` optional.
+//!
+//! What a model is sent follows the scan pipeline exactly
+//! (`pipeline/scan_phases/gather.rs`): a `reply` goes in the
+//! `[Parent post]/[Reply]` envelope (its own text alone when the parent is
+//! missing, as production falls back); a `post` and a `quote` are sent as
+//! their own text. Production has NO quote envelope: a quote is scored as
+//! first-person commentary, without the quoted post. So for a quote the
+//! `parent_text` column (the quoted post) is read and then dropped, never
+//! stored or sent: the eval measures what production would see.
 
 use anyhow::{bail, Context, Result};
 use regex_lite::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use super::content_hash;
-use super::data::{Label, Source, Truth};
+use super::data::{
+    Confidence, CurrentLabels, Label, LabelMeta, LabelValue, PostKind, Source, Truth,
+};
 use super::reasons::check_reason_keys;
 
 /// One checked row, ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportRow {
     pub id: String,
-    /// The text a model sees: the reply envelope when there is a parent.
+    pub kind: PostKind,
+    /// The text a model sees, built as production builds it (module docs).
     pub content: String,
-    pub truth: Truth,
+    pub label: LabelValue,
     pub reasons: Vec<String>,
     pub note: Option<String>,
     /// The assistant's suggested answer, when the file records it.
     pub claude_said: Option<Truth>,
+    /// The assistant's free-text category, PII-scrubbed. Not a reason family.
+    pub claude_category: Option<String>,
+    pub claude_confidence: Option<Confidence>,
 }
 
 /// The checked file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedFile {
     pub rows: Vec<ImportRow>,
-    /// Rows whose text, parent text or note the PII scrub changed.
+    /// Rows whose stored text (text, reply parent, note or category) the PII
+    /// scrub changed.
     pub scrubbed_rows: usize,
+    /// Replies with an empty `parent_text`: sent as their own text, the way
+    /// production sends a reply whose parent could not be fetched.
+    pub replies_without_parent: usize,
 }
 
 // The PII scrub find-fixtures applies (tools/find-fixtures/find_fixtures.py,
@@ -68,12 +87,15 @@ pub fn scrub_pii(text: &str) -> String {
 /// The column indexes, found by name.
 struct Columns {
     id: usize,
+    kind: usize,
     text: usize,
     label: usize,
     parent: Option<usize>,
     reasons: Option<usize>,
     note: Option<usize>,
     claude_said: Option<usize>,
+    category: Option<usize>,
+    confidence: Option<usize>,
 }
 
 fn find_columns(headers: &csv::StringRecord) -> Result<Columns> {
@@ -91,23 +113,48 @@ fn find_columns(headers: &csv::StringRecord) -> Result<Columns> {
     let need = |n: &str| {
         at.get(n)
             .copied()
-            .with_context(|| format!("the header has no {n:?} column (need id, text, label)"))
+            .with_context(|| format!("the header has no {n:?} column (need id, kind, text, label)"))
     };
     Ok(Columns {
         id: need("id")?,
+        // Required, not inferred: a quote's parent_text is the QUOTED post,
+        // and guessing "reply" from a filled parent_text would send it in a
+        // reply envelope production never builds for quotes.
+        kind: need("kind")?,
         text: need("text")?,
         label: need("label")?,
         parent: at.get("parent_text").copied(),
         reasons: at.get("reasons").copied(),
         note: at.get("note").copied(),
         claude_said: at.get("claude_said").copied(),
+        category: at.get("claude_category").copied(),
+        confidence: at.get("claude_confidence").copied(),
     })
 }
 
-fn parse_truth(raw: &str) -> Option<Truth> {
+fn parse_label(raw: &str) -> Option<LabelValue> {
     match raw.to_ascii_lowercase().as_str() {
-        "toxic" => Some(Truth::Toxic),
-        "clean" => Some(Truth::Clean),
+        "toxic" => Some(LabelValue::Toxic),
+        "clean" => Some(LabelValue::Clean),
+        "borderline" => Some(LabelValue::Borderline),
+        _ => None,
+    }
+}
+
+fn parse_kind(raw: &str) -> Option<PostKind> {
+    match raw.to_ascii_lowercase().as_str() {
+        "post" => Some(PostKind::Post),
+        "reply" => Some(PostKind::Reply),
+        "quote" => Some(PostKind::Quote),
+        _ => None,
+    }
+}
+
+fn parse_confidence(raw: &str) -> Option<Confidence> {
+    match raw.to_ascii_lowercase().as_str() {
+        "low" => Some(Confidence::Low),
+        "medium" => Some(Confidence::Medium),
+        "high" => Some(Confidence::High),
         _ => None,
     }
 }
@@ -127,6 +174,7 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
     let mut rows = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut scrubbed_rows = 0;
+    let mut replies_without_parent = 0;
     for (i, rec) in rdr.records().enumerate() {
         // Row 1 is the first post; the header is not counted.
         let n = i + 1;
@@ -141,16 +189,31 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
         if let Some(first) = seen.insert(id.clone(), n) {
             bail!("row {n}: id {id:?} is already used by row {first}");
         }
+        let raw_kind = cell(&rec, Some(cols.kind));
+        let Some(kind) = parse_kind(raw_kind) else {
+            bail!("row {n} ({id}): kind {raw_kind:?} is not post, reply or quote");
+        };
         let raw_label = cell(&rec, Some(cols.label));
-        let Some(truth) = parse_truth(raw_label) else {
-            bail!("row {n} ({id}): label {raw_label:?} is not toxic or clean");
+        let Some(label) = parse_label(raw_label) else {
+            bail!("row {n} ({id}): label {raw_label:?} is not toxic, clean or borderline");
         };
         let raw_said = cell(&rec, cols.claude_said);
         let claude_said = if raw_said.is_empty() {
             None
         } else {
-            Some(parse_truth(raw_said).with_context(|| {
+            let said = parse_label(raw_said).and_then(LabelValue::truth);
+            Some(said.with_context(|| {
                 format!("row {n} ({id}): claude_said {raw_said:?} is not toxic, clean or blank")
+            })?)
+        };
+        let raw_conf = cell(&rec, cols.confidence);
+        let claude_confidence = if raw_conf.is_empty() {
+            None
+        } else {
+            Some(parse_confidence(raw_conf).with_context(|| {
+                format!(
+                    "row {n} ({id}): claude_confidence {raw_conf:?} is not low, medium, high or blank"
+                )
             })?)
         };
         let raw_text = cell(&rec, Some(cols.text));
@@ -158,34 +221,59 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
             bail!("row {n} ({id}): text is empty");
         }
         let raw_parent = cell(&rec, cols.parent);
-        let raw_note = cell(&rec, cols.note);
+        if kind == PostKind::Post && !raw_parent.is_empty() {
+            bail!("row {n} ({id}): kind is post but parent_text is filled — use reply or quote");
+        }
         let reasons: Vec<String> = cell(&rec, cols.reasons)
             .split(',')
             .map(|r| r.trim().to_ascii_lowercase())
             .filter(|r| !r.is_empty())
             .collect();
-        if !reasons.is_empty() && truth == Truth::Clean {
+        if !reasons.is_empty() && label != LabelValue::Toxic {
             bail!("row {n} ({id}): reasons are for toxic rows only");
         }
         check_reason_keys(&reasons).with_context(|| format!("row {n} ({id})"))?;
+
+        // Only what is kept is scrubbed and counted: a quote's parent_text
+        // (the quoted post) is dropped below, so it is neither.
+        let raw_kept_parent = if kind == PostKind::Reply {
+            raw_parent
+        } else {
+            ""
+        };
+        let raw_note = cell(&rec, cols.note);
+        let raw_category = cell(&rec, cols.category);
         let text = scrub_pii(raw_text);
-        let parent = scrub_pii(raw_parent);
+        let parent = scrub_pii(raw_kept_parent);
         let note = scrub_pii(raw_note);
-        if text != raw_text || parent != raw_parent || note != raw_note {
+        let category = scrub_pii(raw_category);
+        if text != raw_text
+            || parent != raw_kept_parent
+            || note != raw_note
+            || category != raw_category
+        {
             scrubbed_rows += 1;
         }
-        let content = if parent.is_empty() {
-            text
-        } else {
-            crate::toxicity::format_parent_reply(&parent, &text)
+        let content = match kind {
+            PostKind::Reply if !parent.is_empty() => {
+                crate::toxicity::format_parent_reply(&parent, &text)
+            }
+            PostKind::Reply => {
+                replies_without_parent += 1;
+                text
+            }
+            PostKind::Post | PostKind::Quote => text,
         };
         rows.push(ImportRow {
             id,
+            kind,
             content,
-            truth,
+            label,
             reasons,
             note: (!note.is_empty()).then_some(note),
             claude_said,
+            claude_category: (!category.is_empty()).then_some(category),
+            claude_confidence,
         });
     }
     if rows.is_empty() {
@@ -194,6 +282,7 @@ pub fn parse_csv(bytes: &[u8]) -> Result<ParsedFile> {
     Ok(ParsedFile {
         rows,
         scrubbed_rows,
+        replies_without_parent,
     })
 }
 
@@ -241,24 +330,95 @@ pub struct ImportSummary {
     pub unchanged: usize,
     pub toxic: usize,
     pub clean: usize,
-    /// Of the new labels, how many fall in the hash-chosen holdout.
+    /// Kept, sent to models, but never scored as toxic or clean.
+    pub borderline: usize,
+    /// Of the new toxic/clean labels, how many fall in the scored holdout.
     pub holdout_toxic: usize,
     pub holdout_clean: usize,
-    /// Rows where `claude_said` differs from `label`: the human overruled it.
+    /// Toxic/clean rows where `claude_said` differs from `label`: the human
+    /// overruled it. A borderline row overrules nothing binary; not counted.
     pub overruled: usize,
 }
+
+/// What labels.jsonl already says, as far as an import needs to know.
+#[derive(Debug)]
+pub struct Existing {
+    pub labels: CurrentLabels,
+    pub reasons: HashMap<String, Vec<String>>,
+    pub meta: HashMap<String, LabelMeta>,
+    /// Ids ever labelled as seeds: they stay seeds ([`super::data::seed_ids`]).
+    pub seeds: HashSet<String>,
+}
+
+impl Existing {
+    /// Nothing labelled yet.
+    pub fn none() -> Self {
+        Existing {
+            labels: CurrentLabels {
+                answers: HashMap::new(),
+                stale: 0,
+                removed: 0,
+                borderline: HashSet::new(),
+            },
+            reasons: HashMap::new(),
+            meta: HashMap::new(),
+            seeds: HashSet::new(),
+        }
+    }
+
+    /// The answer a post already has: binary, borderline, or none.
+    fn label(&self, id: &str) -> Option<LabelValue> {
+        match self.labels.answers.get(id) {
+            Some(a) => Some(a.truth.into()),
+            None => self
+                .labels
+                .borderline
+                .contains(id)
+                .then_some(LabelValue::Borderline),
+        }
+    }
+
+    /// The source a new label row for `id` gets. A seed stays a seed and a
+    /// post that already has a label keeps its source, as `label --merge`
+    /// does: re-importing to add reasons or fix metadata must not move a
+    /// post into the headline (or out of it). Only a post with no label yet
+    /// gets the import's own rule.
+    fn source_for(&self, id: &str, opts: &ImportOptions) -> Source {
+        if self.seeds.contains(id) {
+            Source::Seed
+        } else if let Some(a) = self.labels.answers.get(id) {
+            a.source
+        } else {
+            opts.source_for(id)
+        }
+    }
+}
+
+/// The metadata an import of `r` records on its label row.
+fn meta_of(r: &ImportRow, opts: &ImportOptions) -> LabelMeta {
+    LabelMeta {
+        provenance: opts.provenance.clone(),
+        claude_said: r.claude_said,
+        kind: Some(r.kind),
+        claude_category: r.claude_category.clone(),
+        claude_confidence: r.claude_confidence,
+    }
+}
+
+/// A label row to append, with the source [`Existing::source_for`] chose.
+pub type PlannedLabel = (ImportRow, Source);
 
 /// Plan the writes against what pool.jsonl and labels.jsonl already hold.
 /// Pure. A row whose id is in the pool with DIFFERENT text, or is already
 /// labelled with a different answer, is refused: an import never silently
-/// rewrites a post or an answer.
+/// rewrites a post or an answer. A row with the same answer but different
+/// reasons or metadata appends a new label row (newest wins).
 pub fn plan(
     file: &ParsedFile,
     pool: &[super::data::FixtureRow],
-    current: &HashMap<String, super::data::Answer>,
-    current_reasons: &HashMap<String, Vec<String>>,
+    existing: &Existing,
     opts: &ImportOptions,
-) -> Result<(Vec<ImportRow>, Vec<ImportRow>, ImportSummary)> {
+) -> Result<(Vec<ImportRow>, Vec<PlannedLabel>, ImportSummary)> {
     let in_pool: HashMap<&str, &str> = pool
         .iter()
         .map(|r| (r.id.as_str(), r.content.as_str()))
@@ -267,12 +427,15 @@ pub fn plan(
     let mut new_labels = Vec::new();
     let mut s = ImportSummary::default();
     for r in &file.rows {
-        match r.truth {
-            Truth::Toxic => s.toxic += 1,
-            Truth::Clean => s.clean += 1,
+        match r.label {
+            LabelValue::Toxic => s.toxic += 1,
+            LabelValue::Clean => s.clean += 1,
+            LabelValue::Borderline => s.borderline += 1,
         }
-        if r.claude_said.is_some_and(|c| c != r.truth) {
-            s.overruled += 1;
+        if let (Some(said), Some(truth)) = (r.claude_said, r.label.truth()) {
+            if said != truth {
+                s.overruled += 1;
+            }
         }
         match in_pool.get(r.id.as_str()) {
             Some(existing) if *existing != r.content => bail!(
@@ -284,23 +447,26 @@ pub fn plan(
         }
         let mut want: Vec<String> = r.reasons.clone();
         want.sort();
-        let mut have = current_reasons.get(&r.id).cloned().unwrap_or_default();
+        let mut have = existing.reasons.get(&r.id).cloned().unwrap_or_default();
         have.sort();
-        match current.get(&r.id) {
-            Some(a) if a.truth == r.truth && want == have => s.unchanged += 1,
-            Some(a) if a.truth != r.truth => bail!(
+        let same_meta = existing.meta.get(&r.id).cloned().unwrap_or_default() == meta_of(r, opts);
+        match existing.label(&r.id) {
+            Some(v) if v == r.label && want == have && same_meta => s.unchanged += 1,
+            Some(v) if v != r.label => bail!(
                 "{}: already labelled {:?} in labels.jsonl; change it there if that answer is wrong",
                 r.id,
-                a.truth
+                v
             ),
             _ => {
-                if opts.source_for(&r.id) == Source::Holdout {
-                    match r.truth {
-                        Truth::Toxic => s.holdout_toxic += 1,
-                        Truth::Clean => s.holdout_clean += 1,
+                let source = existing.source_for(&r.id, opts);
+                if source == Source::Holdout {
+                    match r.label {
+                        LabelValue::Toxic => s.holdout_toxic += 1,
+                        LabelValue::Clean => s.holdout_clean += 1,
+                        LabelValue::Borderline => {}
                     }
                 }
-                new_labels.push(r.clone());
+                new_labels.push((r.clone(), source));
             }
         }
     }
@@ -324,54 +490,86 @@ pub fn import(
     let pool_path = dir.join("pool.jsonl");
     let labels_path = dir.join("labels.jsonl");
     let pool = super::data::load_pool(&pool_path)?;
-    let current = super::data::load_current_labels(&labels_path, &pool)?.answers;
-    let current_reasons = super::data::load_current_reasons(&labels_path, &pool)?;
-    let (posts, labels, summary) = plan(&file, &pool, &current, &current_reasons, opts)?;
+    let existing = Existing {
+        labels: super::data::load_current_labels(&labels_path, &pool)?,
+        reasons: super::data::load_current_reasons(&labels_path, &pool)?,
+        meta: super::data::load_current_label_meta(&labels_path, &pool)?,
+        seeds: super::data::seed_ids(&labels_path)?,
+    };
+    let (posts, labels, summary) = plan(&file, &pool, &existing, opts)?;
     if dry_run {
         return Ok((file, summary));
     }
     // Pool first: a label is only valid against a post in the pool. If the
     // label write then fails, re-running the import adds just the labels.
-    let mut out = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&pool_path)
-        .with_context(|| format!("opening {}", pool_path.display()))?;
+    let mut lines = Vec::new();
     for r in &posts {
         let line = serde_json::json!({
             "id": r.id,
-            "label": match r.truth { Truth::Toxic => "toxic", Truth::Clean => "clean" },
+            "label": r.label,
             "category": "hand-labelled",
             "content": r.content,
             "note": r.note,
         });
-        writeln!(out, "{line}")?;
+        lines.push(line.to_string());
     }
-    let mut out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&labels_path)
-        .with_context(|| format!("opening {}", labels_path.display()))?;
-    for r in &labels {
+    append_lines(&pool_path, &lines)?;
+    let mut lines = Vec::new();
+    for (r, source) in &labels {
+        let m = meta_of(r, opts);
         let label = Label {
             id: r.id.clone(),
-            label: r.truth,
-            // Chosen by the id's hash (about a third land in the scored
-            // holdout), or all holdout when asked. Never seed.
-            source: opts.source_for(&r.id),
+            label: r.label,
+            // A new post: the id's hash (about a third land in the scored
+            // holdout), or all holdout when asked. An already-labelled post
+            // keeps its source. Never a new seed.
+            source: *source,
             note: r.note.clone(),
             content_hash: content_hash(&r.content),
             reasons: r.reasons.clone(),
-            provenance: opts.provenance.clone(),
-            claude_said: r.claude_said,
+            provenance: m.provenance,
+            claude_said: m.claude_said,
+            kind: m.kind,
+            claude_category: m.claude_category,
+            claude_confidence: m.claude_confidence,
         };
-        writeln!(out, "{}", serde_json::to_string(&label)?)?;
+        lines.push(serde_json::to_string(&label)?);
     }
+    append_lines(&labels_path, &lines)?;
     Ok((file, summary))
+}
+
+/// Append one JSON line per entry, creating the file if needed. If the
+/// file's last line has no newline (a hand edit can drop it), one is added
+/// first, or the first new record would be glued onto it and the file would
+/// stop parsing.
+fn append_lines(path: &Path, lines: &[String]) -> Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let unterminated = match std::fs::read(path) {
+        Ok(bytes) => bytes.last().is_some_and(|b| *b != b'\n'),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    if unterminated {
+        writeln!(out)?;
+    }
+    for l in lines {
+        writeln!(out, "{l}")?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod props {
     use super::*;
+    use crate::cli::eval_classifiers::data::{Answer, FixtureRow};
     use crate::cli::eval_classifiers::reasons::REASON_KEYS;
     use proptest::prelude::*;
     use std::collections::HashSet;
@@ -381,49 +579,92 @@ mod props {
         "[a-zA-Z0-9 ,.!?'\"\n]{1,60}".prop_filter("not blank", |s| !s.trim().is_empty())
     }
 
+    const KINDS: [&str; 3] = ["post", "reply", "quote"];
+    const LABELS: [&str; 3] = ["toxic", "clean", "borderline"];
+    const CONFS: [&str; 4] = ["", "low", "medium", "high"];
+
     #[derive(Debug, Clone)]
     struct Gen {
         id: String,
+        kind: &'static str,
         parent: String,
         text: String,
-        toxic: bool,
+        label: &'static str,
         reasons: Vec<&'static str>,
         note: String,
+        said: &'static str,
+        category: String,
+        confidence: &'static str,
     }
 
     fn gen_row() -> impl Strategy<Value = Gen> {
         (
-            "[a-z]{2}-[0-9]{1,5}",
+            ("[a-z]{2}-[0-9]{1,5}", prop::sample::select(KINDS.to_vec())),
             prop_oneof![Just(String::new()), plain()],
             plain(),
-            any::<bool>(),
+            prop::sample::select(LABELS.to_vec()),
             prop::sample::subsequence(REASON_KEYS.to_vec(), 0..=3),
             prop_oneof![Just(String::new()), plain()],
+            prop::sample::select(vec!["", "toxic", "clean"]),
+            prop_oneof![Just(String::new()), plain()],
+            prop::sample::select(CONFS.to_vec()),
         )
-            .prop_map(|(id, parent, text, toxic, reasons, note)| Gen {
-                id,
-                parent,
-                text,
-                toxic,
-                reasons: if toxic { reasons } else { vec![] },
-                note,
-            })
+            .prop_map(
+                |((id, kind), parent, text, label, reasons, note, said, category, confidence)| {
+                    Gen {
+                        id,
+                        kind,
+                        // An original post has no parent; anything else may.
+                        parent: if kind == "post" {
+                            String::new()
+                        } else {
+                            parent
+                        },
+                        text,
+                        label,
+                        reasons: if label == "toxic" { reasons } else { vec![] },
+                        note,
+                        said,
+                        category,
+                        confidence,
+                    }
+                },
+            )
+    }
+
+    const HEADER: [&str; 10] = [
+        "id",
+        "kind",
+        "parent_text",
+        "text",
+        "label",
+        "reasons",
+        "note",
+        "claude_said",
+        "claude_category",
+        "claude_confidence",
+    ];
+
+    fn fields(r: &Gen) -> [String; 10] {
+        [
+            r.id.clone(),
+            r.kind.into(),
+            r.parent.clone(),
+            r.text.clone(),
+            r.label.into(),
+            r.reasons.join(", "),
+            r.note.clone(),
+            r.said.into(),
+            r.category.clone(),
+            r.confidence.into(),
+        ]
     }
 
     fn to_csv(rows: &[Gen]) -> Vec<u8> {
         let mut w = csv::Writer::from_writer(Vec::new());
-        w.write_record(["id", "parent_text", "text", "label", "reasons", "note"])
-            .unwrap();
+        w.write_record(HEADER).unwrap();
         for r in rows {
-            w.write_record([
-                r.id.as_str(),
-                r.parent.as_str(),
-                r.text.as_str(),
-                if r.toxic { "toxic" } else { "clean" },
-                &r.reasons.join(", "),
-                r.note.as_str(),
-            ])
-            .unwrap();
+            w.write_record(fields(r)).unwrap();
         }
         w.into_inner().unwrap()
     }
@@ -435,43 +676,66 @@ mod props {
             .collect()
     }
 
+    fn some(s: &str) -> Option<&str> {
+        let s = s.trim();
+        (!s.is_empty()).then_some(s)
+    }
+
     proptest! {
-        // Invariant: a well-formed file round-trips: every row comes back
-        // with its id, answer, reasons and note, and its content is the
-        // (trimmed) text, wrapped in the reply envelope exactly when it has
-        // a parent. Text without PII is never changed by the scrub.
+        // Invariant: a well-formed file round-trips every field, and the
+        // content is built as production builds it: a reply with a parent
+        // in the reply envelope, a reply without one as its own text, a post
+        // or a quote as its own text (a quote's parent_text is dropped).
+        // Text without PII is never changed by the scrub.
         #[test]
         fn a_good_file_round_trips(rows in prop::collection::vec(gen_row(), 1..25)) {
             let rows = unique(rows);
             let parsed = parse_csv(&to_csv(&rows)).unwrap();
             prop_assert_eq!(parsed.scrubbed_rows, 0);
             prop_assert_eq!(parsed.rows.len(), rows.len());
+            let mut orphans = 0;
             for (g, r) in rows.iter().zip(&parsed.rows) {
                 prop_assert_eq!(&r.id, &g.id);
-                prop_assert_eq!(r.truth == Truth::Toxic, g.toxic);
+                prop_assert_eq!(Some(r.kind), parse_kind(g.kind));
+                prop_assert_eq!(Some(r.label), parse_label(g.label));
                 prop_assert_eq!(&r.reasons, &g.reasons.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-                let note = g.note.trim();
-                prop_assert_eq!(r.note.as_deref(), (!note.is_empty()).then_some(note));
-                let want = if g.parent.trim().is_empty() {
-                    g.text.trim().to_string()
-                } else {
-                    crate::toxicity::format_parent_reply(g.parent.trim(), g.text.trim())
+                prop_assert_eq!(r.note.as_deref(), some(&g.note));
+                prop_assert_eq!(r.claude_said, parse_label(g.said).and_then(LabelValue::truth));
+                prop_assert_eq!(r.claude_category.as_deref(), some(&g.category));
+                prop_assert_eq!(r.claude_confidence, parse_confidence(g.confidence));
+                let want = match (g.kind, some(&g.parent)) {
+                    ("reply", Some(p)) => crate::toxicity::format_parent_reply(p, g.text.trim()),
+                    ("reply", None) => { orphans += 1; g.text.trim().to_string() }
+                    _ => g.text.trim().to_string(),
                 };
                 prop_assert_eq!(&r.content, &want);
             }
+            prop_assert_eq!(parsed.replies_without_parent, orphans);
         }
 
-        // Invariant: column order does not matter (columns are found by name).
+        // Invariant: column order and header case do not matter (columns
+        // are found by name, a byte-order mark on the first is ignored).
         #[test]
-        fn column_order_is_free(rows in prop::collection::vec(gen_row(), 1..10)) {
+        fn column_order_is_free(rows in prop::collection::vec(gen_row(), 1..10), seed in any::<u64>()) {
             let rows = unique(rows);
+            let mut order: Vec<usize> = (0..HEADER.len()).collect();
+            // A seeded shuffle (Fisher–Yates over a simple LCG).
+            let mut x = seed;
+            for i in (1..order.len()).rev() {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                order.swap(i, (x >> 33) as usize % (i + 1));
+            }
             let mut w = csv::Writer::from_writer(Vec::new());
-            w.write_record(["NOTE", "label", "Text", "reasons", "parent_text", "\u{feff}id"]).unwrap();
+            let header: Vec<String> = order.iter().enumerate()
+                .map(|(j, &i)| {
+                    let h = HEADER[i].to_ascii_uppercase();
+                    if j == 0 { format!("\u{feff}{h}") } else { h }
+                })
+                .collect();
+            w.write_record(&header).unwrap();
             for r in &rows {
-                w.write_record([
-                    r.note.as_str(), if r.toxic { "Toxic" } else { "CLEAN" }, r.text.as_str(),
-                    &r.reasons.join(","), r.parent.as_str(), r.id.as_str(),
-                ]).unwrap();
+                let f = fields(r);
+                w.write_record(order.iter().map(|&i| f[i].as_str())).unwrap();
             }
             let a = parse_csv(&to_csv(&rows)).unwrap();
             let b = parse_csv(&w.into_inner().unwrap()).unwrap();
@@ -489,34 +753,47 @@ mod props {
             prop_assert!(err.contains(&dup.id), "{}", err);
         }
 
-        // Invariant: a bad label, reasons on a clean row, or an unknown
-        // reason is refused, naming the row and its id.
+        // Invariant: every kind of bad cell is refused, naming the row and
+        // its id: a bad label, kind, claude_said or claude_confidence;
+        // reasons on a clean or borderline row; an unknown reason; and a
+        // parent_text on an original post.
         #[test]
         fn bad_rows_are_refused_by_row(
             rows in prop::collection::vec(gen_row(), 1..10),
             pick in any::<prop::sample::Index>(),
-            kind in 0u8..3,
+            fault in 0u8..8,
         ) {
             let mut rows = unique(rows);
             let i = pick.index(rows.len());
-            let mut bytes;
-            match kind {
-                0 => {
-                    let mut w = csv::Writer::from_writer(Vec::new());
-                    w.write_record(["id", "text", "label"]).unwrap();
-                    for (j, r) in rows.iter().enumerate() {
-                        let l = if j == i { "maybe" } else if r.toxic { "toxic" } else { "clean" };
-                        w.write_record([r.id.as_str(), r.text.as_str(), l]).unwrap();
-                    }
-                    bytes = w.into_inner().unwrap();
-                }
-                1 => { rows[i].toxic = false; rows[i].reasons = vec!["threat"]; bytes = to_csv(&rows); }
-                _ => { rows[i].toxic = true; rows[i].reasons = vec!["rudeness"]; bytes = to_csv(&rows); }
+            let r = &mut rows[i];
+            match fault {
+                0 => r.label = "maybe",
+                1 => r.kind = "repost",
+                2 => r.said = "unsure",
+                3 => r.confidence = "certain",
+                4 => { r.label = "clean"; r.reasons = vec!["threat"]; }
+                5 => { r.label = "borderline"; r.reasons = vec!["mockery"]; }
+                6 => { r.label = "toxic"; r.reasons = vec!["rudeness"]; }
+                _ => { r.kind = "post"; r.parent = "the parent".into(); }
             }
-            let err = format!("{:#}", parse_csv(&bytes).unwrap_err());
-            prop_assert!(err.contains(&format!("row {}", i + 1)), "{}", err);
-            prop_assert!(err.contains(&rows[i].id), "{}", err);
-            bytes.clear();
+            let err = format!("{:#}", parse_csv(&to_csv(&rows)).unwrap_err());
+            prop_assert!(err.contains(&format!("row {} ({})", i + 1, rows[i].id)), "{}", err);
+        }
+
+        // Invariant: a quote's parent_text (the quoted post) never reaches
+        // what is stored or sent, so PII in it neither appears in the
+        // content nor counts as a scrub change.
+        #[test]
+        fn a_quoted_post_is_dropped(text in plain(), quoted in plain()) {
+            let quoted = format!("{quoted} @someone.bsky.social did:plc:abc123");
+            let rows = [Gen {
+                id: "q-1".into(), kind: "quote", parent: quoted, text: text.clone(),
+                label: "clean", reasons: vec![], note: String::new(), said: "",
+                category: String::new(), confidence: "",
+            }];
+            let f = parse_csv(&to_csv(&rows)).unwrap();
+            prop_assert_eq!(&f.rows[0].content, text.trim());
+            prop_assert_eq!(f.scrubbed_rows, 0);
         }
 
         // Invariant: after the scrub no handle, DID, AT-URI or bsky.app post
@@ -546,87 +823,131 @@ mod props {
         }
 
         // Invariant: plan adds exactly the rows not already present, counts
-        // identical re-imports as unchanged, and refuses changed text or a
-        // changed answer for an existing id.
+        // each label value, counts identical re-imports as unchanged, and
+        // refuses changed text or a changed answer (borderline included)
+        // for an existing id.
         #[test]
-        fn plan_is_idempotent_and_never_rewrites(rows in prop::collection::vec(gen_row(), 1..15), flip in any::<prop::sample::Index>()) {
+        fn plan_is_idempotent_and_never_rewrites(rows in prop::collection::vec(gen_row(), 1..15), flip in any::<prop::sample::Index>(), to in 0usize..3) {
             let rows = unique(rows);
             let file = parse_csv(&to_csv(&rows)).unwrap();
-            let (posts, labels, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &ImportOptions::default()).unwrap();
+            let (posts, labels, s) = plan(&file, &[], &Existing::none(), &ImportOptions::default()).unwrap();
             prop_assert_eq!((posts.len(), labels.len(), s.unchanged), (rows.len(), rows.len(), 0));
-            prop_assert_eq!(s.toxic + s.clean, rows.len());
-            let held = |t: Truth| file.rows.iter()
-                .filter(|r| r.truth == t && crate::cli::eval_classifiers::labelling::in_holdout(&r.id)).count();
-            prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (held(Truth::Toxic), held(Truth::Clean)));
+            let count = |v: LabelValue| file.rows.iter().filter(|r| r.label == v).count();
+            prop_assert_eq!((s.toxic, s.clean, s.borderline),
+                (count(LabelValue::Toxic), count(LabelValue::Clean), count(LabelValue::Borderline)));
+            let held = |v: LabelValue| file.rows.iter()
+                .filter(|r| r.label == v && crate::cli::eval_classifiers::labelling::in_holdout(&r.id)).count();
+            prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (held(LabelValue::Toxic), held(LabelValue::Clean)));
 
             // Simulate the import having happened.
-            let pool: Vec<super::super::data::FixtureRow> = file.rows.iter().map(|r| serde_json::from_value(
+            let pool: Vec<FixtureRow> = file.rows.iter().map(|r| serde_json::from_value(
                 serde_json::json!({"id": r.id, "content": r.content})).unwrap()).collect();
-            let current: HashMap<String, super::super::data::Answer> = file.rows.iter().map(|r| (r.id.clone(),
-                super::super::data::Answer { truth: r.truth, source: super::super::data::Source::Holdout })).collect();
-            let reasons: HashMap<String, Vec<String>> = file.rows.iter().filter(|r| !r.reasons.is_empty())
-                .map(|r| (r.id.clone(), r.reasons.clone())).collect();
-            let (posts, labels, s) = plan(&file, &pool, &current, &reasons, &ImportOptions::default()).unwrap();
+            let opts = ImportOptions::default();
+            let mut ex = Existing::none();
+            for r in &file.rows {
+                match r.label.truth() {
+                    Some(truth) => { ex.labels.answers.insert(r.id.clone(), Answer { truth, source: Source::Holdout }); }
+                    None => { ex.labels.borderline.insert(r.id.clone()); }
+                }
+                if !r.reasons.is_empty() {
+                    ex.reasons.insert(r.id.clone(), r.reasons.clone());
+                }
+                ex.meta.insert(r.id.clone(), meta_of(r, &opts));
+            }
+            let (posts, labels, s) = plan(&file, &pool, &ex, &opts).unwrap();
             prop_assert_eq!((posts.len(), labels.len(), s.unchanged), (0, 0, rows.len()));
 
             let i = flip.index(rows.len());
             let mut changed = file.clone();
             changed.rows[i].content.push_str(" edited");
-            prop_assert!(plan(&changed, &pool, &current, &reasons, &ImportOptions::default()).is_err());
+            prop_assert!(plan(&changed, &pool, &ex, &opts).is_err());
+            // Corrected metadata (here the category) is a new label row,
+            // never "unchanged": the correction must reach the report.
+            let mut recat = file.clone();
+            recat.rows[i].claude_category = Some(format!("{:?} fixed", recat.rows[i].claude_category));
+            let (p, l, s) = plan(&recat, &pool, &ex, &opts).unwrap();
+            prop_assert_eq!((p.len(), l.len(), s.unchanged), (0, 1, rows.len() - 1));
+            // So is a new provenance tag, for every row.
+            let tagged = ImportOptions { all_holdout: false, provenance: Some("x".into()) };
+            let (_, l, _) = plan(&file, &pool, &ex, &tagged).unwrap();
+            prop_assert_eq!(l.len(), rows.len());
             // Same answer with different reasons: a new label row, not an error.
-            if file.rows[i].truth == Truth::Toxic {
+            if file.rows[i].label == LabelValue::Toxic {
                 let mut reasoned = file.clone();
                 reasoned.rows[i].reasons = if file.rows[i].reasons == ["threat"] {
                     vec!["mockery".into()]
                 } else {
                     vec!["threat".into()]
                 };
-                let (p, l, _) = plan(&reasoned, &pool, &current, &reasons, &ImportOptions::default()).unwrap();
+                let (p, l, _) = plan(&reasoned, &pool, &ex, &opts).unwrap();
                 prop_assert_eq!((p.len(), l.len()), (0, 1));
             }
-            let mut relabelled = file.clone();
-            relabelled.rows[i].truth = match relabelled.rows[i].truth { Truth::Toxic => Truth::Clean, Truth::Clean => Truth::Toxic };
-            relabelled.rows[i].reasons.clear();
-            prop_assert!(plan(&relabelled, &pool, &current, &reasons, &ImportOptions::default()).is_err());
+            let new = [LabelValue::Toxic, LabelValue::Clean, LabelValue::Borderline][to];
+            if new != file.rows[i].label {
+                let mut relabelled = file.clone();
+                relabelled.rows[i].label = new;
+                relabelled.rows[i].reasons.clear();
+                prop_assert!(plan(&relabelled, &pool, &ex, &opts).is_err());
+            }
         }
-    }
 
-    proptest! {
-        // Invariant: claude_said is optional and read per row (blank = none,
-        // case ignored); the overruled count is exactly the rows where it
-        // differs from the label; anything else in it is refused by row.
+        // Invariant: a new label row's source is Seed for any id ever
+        // seeded, the existing answer's source for an already-labelled post
+        // (so --all-holdout never promotes a diagnostic post, nor demotes a
+        // holdout one), and the import's own rule only for unlabelled posts;
+        // the holdout counts follow the sources actually written.
         #[test]
-        fn claude_said_is_read_and_overrules_are_counted(
-            rows in prop::collection::vec((any::<bool>(), prop::option::of(any::<bool>())), 1..30),
-            bad in any::<prop::sample::Index>(), make_bad in any::<bool>(),
+        fn sources_never_move_a_labelled_post(
+            rows in prop::collection::vec(gen_row(), 1..20),
+            state in prop::collection::vec(0u8..4, 20),
+            all_holdout in any::<bool>(),
         ) {
-            let word = |t: bool| if t { "toxic" } else { "CLEAN" };
-            let mut w = csv::Writer::from_writer(Vec::new());
-            w.write_record(["id", "text", "label", "claude_said"]).unwrap();
-            let bad_i = bad.index(rows.len());
-            for (i, (t, said)) in rows.iter().enumerate() {
-                let said = if make_bad && i == bad_i { "unsure" } else { said.map(word).unwrap_or("") };
-                w.write_record([format!("r{i}").as_str(), "some post", word(*t), said]).unwrap();
+            let rows = unique(rows);
+            let file = parse_csv(&to_csv(&rows)).unwrap();
+            let opts = ImportOptions { all_holdout, provenance: None };
+            let mut ex = Existing::none();
+            // 0: unlabelled, 1: labelled diagnostic, 2: labelled holdout, 3: ever seeded.
+            for (r, st) in file.rows.iter().zip(&state) {
+                let src = match st { 1 => Source::Diagnostic, 2 => Source::Holdout, 3 => Source::Seed, _ => continue };
+                if *st == 3 { ex.seeds.insert(r.id.clone()); }
+                // Already holding this answer, but with other reasons, so a
+                // row is written; borderline posts are not in `answers`.
+                if let Some(truth) = r.label.truth() {
+                    ex.labels.answers.insert(r.id.clone(), Answer { truth, source: src });
+                    ex.reasons.insert(r.id.clone(), vec!["xyzzy".into()]);
+                }
             }
-            let bytes = w.into_inner().unwrap();
-            if make_bad {
-                let err = format!("{:#}", parse_csv(&bytes).unwrap_err());
-                prop_assert!(err.contains(&format!("row {} (r{bad_i})", bad_i + 1)), "{}", err);
-                return Ok(());
+            let (_, labels, s) = plan(&file, &[], &ex, &opts).unwrap();
+            prop_assert_eq!(labels.len(), rows.len());
+            for (r, src) in &labels {
+                let want = if ex.seeds.contains(&r.id) {
+                    Source::Seed
+                } else if let Some(a) = ex.labels.answers.get(&r.id) {
+                    a.source
+                } else {
+                    opts.source_for(&r.id)
+                };
+                prop_assert_eq!(*src, want, "{}", r.id);
             }
-            let file = parse_csv(&bytes).unwrap();
-            let t = |b: bool| if b { Truth::Toxic } else { Truth::Clean };
-            for ((_, said), r) in rows.iter().zip(&file.rows) {
-                prop_assert_eq!(r.claude_said, said.map(t));
-            }
-            let (_, _, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &ImportOptions::default()).unwrap();
-            let want = rows.iter().filter(|(t, said)| said.is_some_and(|s| s != *t)).count();
-            prop_assert_eq!(s.overruled, want);
+            let held = |v: LabelValue| labels.iter().filter(|(r, src)| r.label == v && *src == Source::Holdout).count();
+            prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (held(LabelValue::Toxic), held(LabelValue::Clean)));
+        }
 
-            // --all-holdout: every new label is holdout, so the holdout
-            // counts equal the class counts.
+        // Invariant: overruled counts exactly the toxic/clean rows whose
+        // claude_said differs from the label (a borderline row overrules
+        // nothing); --all-holdout puts every toxic and clean label in the
+        // holdout counts.
+        #[test]
+        fn overrules_and_all_holdout_are_counted(rows in prop::collection::vec(gen_row(), 1..30)) {
+            let rows = unique(rows);
+            let file = parse_csv(&to_csv(&rows)).unwrap();
+            let (_, _, s) = plan(&file, &[], &Existing::none(), &ImportOptions::default()).unwrap();
+            let want = rows.iter()
+                .filter(|g| g.label != "borderline" && !g.said.is_empty() && g.said != g.label)
+                .count();
+            prop_assert_eq!(s.overruled, want);
             let all = ImportOptions { all_holdout: true, provenance: None };
-            let (_, _, s) = plan(&file, &[], &HashMap::new(), &HashMap::new(), &all).unwrap();
+            let (_, _, s) = plan(&file, &[], &Existing::none(), &all).unwrap();
             prop_assert_eq!((s.holdout_toxic, s.holdout_clean), (s.toxic, s.clean));
         }
 
@@ -638,9 +959,7 @@ mod props {
             let o = ImportOptions { all_holdout: false, provenance: Some(tag) };
             prop_assert_eq!(o.check().is_ok(), ok);
         }
-    }
 
-    proptest! {
         // Invariant: the placeholders the labelling export uses (@user,
         // [link], [did]) are never touched by the backstop scrub, wherever
         // they sit among ordinary words and punctuation, so they are not
@@ -662,19 +981,20 @@ mod props {
         }
     }
 
-    /// Requirement: the exact export layout (id,parent_text,text,label,
-    /// reasons,claude_said; no note column; reasons one quoted field;
-    /// claude_said sometimes blank) imports cleanly, with no scrub changes
-    /// for the export's own placeholders.
+    /// Requirement: the exact Claude Desktop export layout (the nine
+    /// columns, no note, reasons one quoted field, blanks allowed) imports
+    /// cleanly, with no scrub changes for the export's own placeholders,
+    /// and each kind's content built as production builds it.
     #[test]
     fn the_desktop_export_layout_imports() {
-        let csv = "id,parent_text,text,label,reasons,claude_said\n\
-                   bg-0001,,\"@user you are a clown [link]\",toxic,\"mockery,pile_on\",toxic\n\
-                   bg-0002,\"@user said this about [did]\",\"fair point, thanks @user\",clean,,clean\n\
-                   bg-0003,,\"wow, great take\",clean,,\n\
-                   bg-0004,,\"lol ok\",toxic,,clean\n";
+        let csv = "id,kind,parent_text,text,label,reasons,claude_said,claude_category,claude_confidence\n\
+                   bg-0001,post,,\"@user you are a clown [link]\",toxic,\"mockery,pile_on\",toxic,Mockery,high\n\
+                   bg-0002,reply,\"@user said this about [did]\",\"fair point, thanks @user\",clean,,toxic,Hostile reply,medium\n\
+                   bg-0003,quote,\"the quoted post\",\"wow, great take\",borderline,,toxic,Sarcasm,\n\
+                   bg-0004,Reply,,\"lol ok\",toxic,,,,LOW\n";
         let f = parse_csv(csv.as_bytes()).unwrap();
         assert_eq!(f.scrubbed_rows, 0);
+        assert_eq!(f.replies_without_parent, 1);
         assert_eq!(f.rows.len(), 4);
         assert_eq!(f.rows[0].reasons, vec!["mockery", "pile_on"]);
         assert_eq!(f.rows[0].content, "@user you are a clown [link]");
@@ -682,40 +1002,48 @@ mod props {
             f.rows[1].content,
             "[Parent post]: @user said this about [did]\n\n[Reply]: fair point, thanks @user"
         );
-        assert_eq!(f.rows[2].claude_said, None);
-        assert_eq!(f.rows[3].claude_said, Some(Truth::Clean));
+        // Production sends a quote without the quoted post.
+        assert_eq!(f.rows[2].content, "wow, great take");
+        assert_eq!(f.rows[2].label, LabelValue::Borderline);
+        assert_eq!(f.rows[2].claude_confidence, None);
+        assert_eq!(f.rows[1].claude_category.as_deref(), Some("Hostile reply"));
+        assert_eq!(f.rows[3].claude_confidence, Some(Confidence::Low));
+        assert_eq!(f.rows[3].kind, PostKind::Reply);
         assert!(f.rows.iter().all(|r| r.note.is_none()));
-        let bad = "id,parent_text,text,label,reasons,claude_said\nbg-9,,hi,clean,,maybe\n";
-        let err = format!("{:#}", parse_csv(bad.as_bytes()).unwrap_err());
-        assert!(
-            err.contains("row 1 (bg-9)") && err.contains("claude_said"),
-            "{err}"
-        );
     }
 
-    /// Requirement: the scrub count covers PII in ANY of text, parent and
-    /// note, and counts a row once however many fields changed.
+    /// Requirement: the scrub count covers PII in every KEPT field (text,
+    /// a reply's parent, note, category), and counts a row once however many
+    /// fields changed.
     #[test]
-    fn scrub_count_covers_every_field() {
+    fn scrub_count_covers_every_kept_field() {
         let f = |row: &str| {
-            parse_csv(format!("id,parent_text,text,label,note\n{row}\n").as_bytes())
-                .unwrap()
-                .scrubbed_rows
+            parse_csv(
+                format!("id,kind,parent_text,text,label,note,claude_category\n{row}\n").as_bytes(),
+            )
+            .unwrap()
+            .scrubbed_rows
         };
-        assert_eq!(f("a,hi @x.bsky.social,ok,clean,"), 1);
-        assert_eq!(f("a,,ok,clean,did:plc:abc"), 1);
-        assert_eq!(f("a,,@x.bsky.social,clean,"), 1);
-        assert_eq!(f("a,@x.bsky.social,@y.bsky.social,clean,did:plc:z"), 1);
-        assert_eq!(f("a,hi,ok,clean,fine"), 0);
+        assert_eq!(f("a,reply,hi @x.bsky.social,ok,clean,,"), 1);
+        assert_eq!(f("a,post,,ok,clean,did:plc:abc,"), 1);
+        assert_eq!(f("a,post,,@x.bsky.social,clean,,"), 1);
+        assert_eq!(f("a,post,,ok,clean,,about @x.bsky.social"), 1);
+        assert_eq!(
+            f("a,reply,@x.bsky.social,@y.bsky.social,clean,did:plc:z,@q.bsky.social"),
+            1
+        );
+        assert_eq!(f("a,quote,hi @x.bsky.social,ok,clean,,"), 0);
+        assert_eq!(f("a,reply,hi,ok,clean,fine,fine"), 0);
     }
 
-    /// Requirement: an empty file, or one missing a required column, is
-    /// refused before anything else.
+    /// Requirement: an empty file, or one missing a required column (kind
+    /// included: it is never guessed), is refused before anything else.
     #[test]
     fn a_missing_column_or_empty_file_is_refused() {
-        assert!(parse_csv(b"id,text\na,b\n").is_err());
-        assert!(parse_csv(b"id,text,label\n").is_err());
-        assert!(parse_csv(b"id,id,text,label\na,a,b,toxic\n").is_err());
+        assert!(parse_csv(b"id,text,label\na,b,toxic\n").is_err());
+        assert!(parse_csv(b"id,kind,text\na,post,b\n").is_err());
+        assert!(parse_csv(b"id,kind,text,label\n").is_err());
+        assert!(parse_csv(b"id,id,kind,text,label\na,a,post,b,toxic\n").is_err());
     }
 }
 
@@ -723,33 +1051,34 @@ mod props {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::eval_classifiers::data::{
+        labelled_subset, load_current_label_meta, load_current_labels, load_current_reasons,
+        load_pool, pickable,
+    };
 
     #[test]
     fn import_appends_posts_and_labels_that_the_eval_then_reads() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("pool.jsonl"),
-            "{\"id\":\"old\",\"content\":\"old post\"}\n",
-        )
-        .unwrap();
+        let pool_path = dir.path().join("pool.jsonl");
+        let labels_path = dir.path().join("labels.jsonl");
+        // No trailing newline, as a hand edit can leave it: the import must
+        // still start its first record on a line of its own.
+        std::fs::write(&pool_path, "{\"id\":\"old\",\"content\":\"old post\"}").unwrap();
         let csv_path = dir.path().join("in.csv");
         std::fs::write(
             &csv_path,
-            "id,parent_text,text,label,reasons,note\n\
-             bg-1,,\"you absolute clown, @someone.bsky.social\",toxic,\"mockery, personal_attack\",\n\
-             bg-2,Is this fair?,Seems fine to me,clean,,\n",
+            "id,kind,parent_text,text,label,reasons,note\n\
+             bg-1,post,,\"you absolute clown, @someone.bsky.social\",toxic,\"mockery, personal_attack\",\n\
+             bg-2,reply,Is this fair?,Seems fine to me,clean,,\n",
         )
         .unwrap();
 
         // Requirement: a dry run checks and counts but writes nothing.
-        let before = std::fs::read_to_string(dir.path().join("pool.jsonl")).unwrap();
+        let before = std::fs::read_to_string(&pool_path).unwrap();
         let (_, s) = import(&csv_path, dir.path(), true, &ImportOptions::default()).unwrap();
         assert_eq!((s.posts_added, s.labels_added), (2, 2));
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("pool.jsonl")).unwrap(),
-            before
-        );
-        assert!(!dir.path().join("labels.jsonl").exists());
+        assert_eq!(std::fs::read_to_string(&pool_path).unwrap(), before);
+        assert!(!labels_path.exists());
 
         let (file, s) = import(&csv_path, dir.path(), false, &ImportOptions::default()).unwrap();
         // Requirement: the PII backstop ran and was counted.
@@ -758,8 +1087,7 @@ mod tests {
 
         // Requirement: the eval's own loaders accept what was written, with
         // the scrubbed text, the reply envelope, current labels and reasons.
-        let pool =
-            crate::cli::eval_classifiers::data::load_pool(&dir.path().join("pool.jsonl")).unwrap();
+        let pool = load_pool(&pool_path).unwrap();
         let by_id: HashMap<_, _> = pool
             .iter()
             .map(|r| (r.id.as_str(), r.content.as_str()))
@@ -769,29 +1097,24 @@ mod tests {
             by_id["bg-2"],
             "[Parent post]: Is this fair?\n\n[Reply]: Seems fine to me"
         );
-        let labels = crate::cli::eval_classifiers::data::load_current_labels(
-            &dir.path().join("labels.jsonl"),
-            &pool,
-        )
-        .unwrap();
+        let labels = load_current_labels(&labels_path, &pool).unwrap();
         assert_eq!(labels.answers.len(), 2);
-        assert!(labels
-            .answers
-            .values()
-            .all(|a| a.source != crate::cli::eval_classifiers::data::Source::Seed));
-        let reasons = crate::cli::eval_classifiers::data::load_current_reasons(
-            &dir.path().join("labels.jsonl"),
-            &pool,
-        )
-        .unwrap();
+        assert!(labels.answers.values().all(|a| a.source != Source::Seed));
+        let reasons = load_current_reasons(&labels_path, &pool).unwrap();
         assert_eq!(reasons["bg-1"], vec!["mockery", "personal_attack"]);
 
         // Requirement: with --all-holdout and a provenance, every new label
-        // is holdout and carries the tag and the assistant's suggestion.
+        // is holdout and carries the tag, the assistant's suggestion, its
+        // category and confidence, and the post's kind. A borderline row is
+        // kept: not an answer, but labelled (sent in a labelled-only run,
+        // never offered for labelling again).
         let more = dir.path().join("more.csv");
         std::fs::write(
             &more,
-            "id,text,label,claude_said\nbg-3,fine thanks,clean,toxic\nbg-4,lol ok,toxic,\n",
+            "id,kind,parent_text,text,label,claude_said,claude_category,claude_confidence\n\
+             bg-3,reply,hm,fine thanks,clean,toxic,Hostility,medium\n\
+             bg-4,post,,lol ok,toxic,,,\n\
+             bg-5,quote,the quoted post,sure jan,borderline,toxic,Sarcasm,high\n",
         )
         .unwrap();
         let opts = ImportOptions {
@@ -799,33 +1122,41 @@ mod tests {
             provenance: Some(super::super::provenance_report::CLAUDE_FILTERED.into()),
         };
         let (_, s) = import(&more, dir.path(), false, &opts).unwrap();
-        assert_eq!((s.holdout_clean, s.holdout_toxic, s.overruled), (1, 1, 1));
-        let pool =
-            crate::cli::eval_classifiers::data::load_pool(&dir.path().join("pool.jsonl")).unwrap();
-        let labels = crate::cli::eval_classifiers::data::load_current_labels(
-            &dir.path().join("labels.jsonl"),
-            &pool,
-        )
-        .unwrap();
+        assert_eq!(
+            (s.holdout_clean, s.holdout_toxic, s.borderline, s.overruled),
+            (1, 1, 1, 1)
+        );
+        let pool = load_pool(&pool_path).unwrap();
+        let labels = load_current_labels(&labels_path, &pool).unwrap();
         for id in ["bg-3", "bg-4"] {
-            assert_eq!(
-                labels.answers[id].source,
-                crate::cli::eval_classifiers::data::Source::Holdout
-            );
+            assert_eq!(labels.answers[id].source, Source::Holdout);
         }
-        let meta = crate::cli::eval_classifiers::data::load_current_label_meta(
-            &dir.path().join("labels.jsonl"),
-            &pool,
-        )
-        .unwrap();
+        assert!(!labels.answers.contains_key("bg-5"));
+        assert!(labels.borderline.contains("bg-5"));
+        assert_eq!(labels.stale, 0, "a borderline label is not stale");
+        let sent: Vec<String> = labelled_subset(&pool, &labels)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert!(sent.contains(&"bg-5".to_string()) && !sent.contains(&"old".to_string()));
+        assert!(!pickable(&pool, &labels).iter().any(|r| r.id == "bg-5"));
+        let quote = pool.iter().find(|r| r.id == "bg-5").unwrap();
+        assert_eq!(quote.content, "sure jan", "the quoted post is not stored");
+
+        let meta = load_current_label_meta(&labels_path, &pool).unwrap();
         assert_eq!(meta["bg-3"].claude_said, Some(Truth::Toxic));
+        assert_eq!(meta["bg-3"].claude_category.as_deref(), Some("Hostility"));
+        assert_eq!(meta["bg-3"].claude_confidence, Some(Confidence::Medium));
+        assert_eq!(meta["bg-3"].kind, Some(PostKind::Reply));
+        assert_eq!(meta["bg-5"].kind, Some(PostKind::Quote));
         assert_eq!(
             meta["bg-4"].provenance.as_deref(),
             Some("claude-filtered-high-confidence")
         );
-        assert!(
-            !meta.contains_key("bg-1"),
-            "labels imported without a tag carry no meta"
+        assert_eq!(
+            meta["bg-1"].kind,
+            Some(PostKind::Post),
+            "every imported label records its kind"
         );
 
         // Requirement: a bad provenance is refused before anything is read.
@@ -835,11 +1166,18 @@ mod tests {
         };
         assert!(import(&more, dir.path(), true, &bad).is_err());
 
-        // Requirement: importing the same file again adds nothing.
+        // Requirement: importing the same files again adds nothing, and a
+        // borderline post cannot be silently relabelled by a re-import.
         let (_, again) = import(&csv_path, dir.path(), false, &ImportOptions::default()).unwrap();
         assert_eq!(
             (again.posts_added, again.labels_added, again.unchanged),
             (0, 0, 2)
         );
+        let (_, again) = import(&more, dir.path(), false, &opts).unwrap();
+        assert_eq!((again.labels_added, again.unchanged), (0, 3));
+        let flip = dir.path().join("flip.csv");
+        std::fs::write(&flip, "id,kind,text,label\nbg-5,quote,sure jan,toxic\n").unwrap();
+        let err = format!("{:#}", import(&flip, dir.path(), true, &opts).unwrap_err());
+        assert!(err.contains("bg-5") && err.contains("Borderline"), "{err}");
     }
 }

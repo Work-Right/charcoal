@@ -2,7 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::content_hash;
@@ -13,6 +13,61 @@ pub use crate::cli::classify_compare::FixtureRow;
 pub enum Truth {
     Toxic,
     Clean,
+}
+
+/// What one row of labels.jsonl says about a post. `Borderline` exists only
+/// in the file: a borderline post is kept (and sent to models, so the report
+/// can say how often each one flags such posts) but it is never truth.
+/// Loading turns the other two into a [`Truth`] and routes borderline posts
+/// into [`CurrentLabels::borderline`], so no accuracy figure can count one
+/// as clean by accident (CHAR-407).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LabelValue {
+    Toxic,
+    Clean,
+    Borderline,
+}
+
+impl LabelValue {
+    /// The binary truth, or `None` for a borderline post.
+    pub fn truth(self) -> Option<Truth> {
+        match self {
+            LabelValue::Toxic => Some(Truth::Toxic),
+            LabelValue::Clean => Some(Truth::Clean),
+            LabelValue::Borderline => None,
+        }
+    }
+}
+
+impl From<Truth> for LabelValue {
+    fn from(t: Truth) -> Self {
+        match t {
+            Truth::Toxic => LabelValue::Toxic,
+            Truth::Clean => LabelValue::Clean,
+        }
+    }
+}
+
+/// How the post reached the protected user. It decides what a model is sent,
+/// the same way the scan pipeline decides it (`pipeline/scan_phases/
+/// gather.rs`): a reply goes in the `[Parent post]/[Reply]` envelope, while
+/// an original post and a quote are sent as their own text only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PostKind {
+    Post,
+    Reply,
+    Quote,
+}
+
+/// How sure the assistant said it was when it flagged a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
 }
 
 /// Why a post was labelled. Only `Holdout` labels — chosen independently of
@@ -35,7 +90,7 @@ pub struct Answer {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Label {
     pub id: String,
-    pub label: Truth,
+    pub label: LabelValue,
     pub source: Source,
     #[serde(default)]
     pub note: Option<String>,
@@ -56,6 +111,16 @@ pub struct Label {
     /// Where it differs from `label`, the human overruled it: the hard cases.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_said: Option<Truth>,
+    /// CHAR-407: how the post reached the user (imported labels only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PostKind>,
+    /// CHAR-407: the assistant's own free-text category for the post, kept
+    /// for the report's breakdown. Deliberately NOT mapped to reason families.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_category: Option<String>,
+    /// CHAR-407: how confident the assistant said it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_confidence: Option<Confidence>,
 }
 
 /// Provenance details of a post's current label (see [`Label`]).
@@ -63,6 +128,9 @@ pub struct Label {
 pub struct LabelMeta {
     pub provenance: Option<String>,
     pub claude_said: Option<Truth>,
+    pub kind: Option<PostKind>,
+    pub claude_category: Option<String>,
+    pub claude_confidence: Option<Confidence>,
 }
 
 /// Each post's label provenance, from the newest label row whose hash
@@ -87,16 +155,17 @@ pub fn load_current_label_meta(
         let label: Label = serde_json::from_str(l)
             .with_context(|| format!("{} line {}", path.display(), i + 1))?;
         if present.get(label.id.as_str()) == Some(&label.content_hash) {
-            if label.provenance.is_none() && label.claude_said.is_none() {
+            let meta = LabelMeta {
+                provenance: label.provenance,
+                claude_said: label.claude_said,
+                kind: label.kind,
+                claude_category: label.claude_category,
+                claude_confidence: label.claude_confidence,
+            };
+            if meta == LabelMeta::default() {
                 out.remove(&label.id);
             } else {
-                out.insert(
-                    label.id,
-                    LabelMeta {
-                        provenance: label.provenance,
-                        claude_said: label.claude_said,
-                    },
-                );
+                out.insert(label.id, meta);
             }
         }
     }
@@ -143,14 +212,35 @@ pub fn load_labels(path: &Path) -> Result<HashMap<String, Answer>> {
 
 fn load_labels_with_hash(path: &Path) -> Result<HashMap<String, (Answer, String)>> {
     // Later rows replace earlier ones: relabelling an edited post appends.
-    Ok(load_label_rows(path)?
-        .into_iter()
-        .map(|(id, answer, hash)| (id, (answer, hash)))
-        .collect())
+    // A newest row of `borderline` means the post has no binary answer.
+    let mut out = HashMap::new();
+    for row in load_label_rows(path)? {
+        match row.value.truth() {
+            Some(truth) => {
+                let answer = Answer {
+                    truth,
+                    source: row.source,
+                };
+                out.insert(row.id, (answer, row.hash));
+            }
+            None => {
+                out.remove(&row.id);
+            }
+        }
+    }
+    Ok(out)
 }
 
-/// Every row of labels.jsonl, oldest first, as (id, answer, content_hash).
-fn load_label_rows(path: &Path) -> Result<Vec<(String, Answer, String)>> {
+/// One row of labels.jsonl, reduced to what the loaders need.
+struct LabelRow {
+    id: String,
+    value: LabelValue,
+    source: Source,
+    hash: String,
+}
+
+/// Every row of labels.jsonl, oldest first.
+fn load_label_rows(path: &Path) -> Result<Vec<LabelRow>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -160,19 +250,17 @@ fn load_label_rows(path: &Path) -> Result<Vec<(String, Answer, String)>> {
     for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let label: Label = serde_json::from_str(l).with_context(|| {
             format!(
-                "{} line {} (label must be toxic|clean, source seed|holdout|diagnostic, plus the content_hash of the text it describes)",
+                "{} line {} (label must be toxic|clean|borderline, source seed|holdout|diagnostic, plus the content_hash of the text it describes)",
                 path.display(),
                 i + 1
             )
         })?;
-        out.push((
-            label.id,
-            Answer {
-                truth: label.label,
-                source: label.source,
-            },
-            label.content_hash,
-        ));
+        out.push(LabelRow {
+            id: label.id,
+            value: label.label,
+            source: label.source,
+            hash: label.content_hash,
+        });
     }
     Ok(out)
 }
@@ -183,13 +271,13 @@ fn load_label_rows(path: &Path) -> Result<Vec<(String, Answer, String)>> {
 /// changed must stay a seed when relabelled, or a hand-picked post could land
 /// in the hash-chosen holdout and bias the headline (Codex review #2, item 3).
 /// Any row counts, not just the newest: once a seed, always a seed.
-pub fn seed_ids(path: &Path) -> Result<std::collections::HashSet<String>> {
+pub fn seed_ids(path: &Path) -> Result<HashSet<String>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
-    let mut out = std::collections::HashSet::new();
+    let mut out = HashSet::new();
     for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let label: Label = serde_json::from_str(l)
             .with_context(|| format!("{} line {}", path.display(), i + 1))?;
@@ -211,6 +299,10 @@ pub struct CurrentLabels {
     /// rows stay in labels.jsonl (the post may come back); they just are not
     /// truth while the post is gone.
     pub removed: usize,
+    /// Posts whose current label is `borderline` (CHAR-407). Never in
+    /// `answers`, so never truth; still labelled, so they are sent to
+    /// models and not offered for labelling again.
+    pub borderline: HashSet<String>,
 }
 
 /// Each post's ticked reasons, from the newest label row whose hash matches
@@ -235,7 +327,7 @@ pub fn load_current_reasons(
     for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let at = format!("{} line {}", path.display(), i + 1);
         let label: Label = serde_json::from_str(l).with_context(|| at.clone())?;
-        if !label.reasons.is_empty() && label.label != Truth::Toxic {
+        if !label.reasons.is_empty() && label.label != LabelValue::Toxic {
             bail!("{at}: reasons are only for toxic labels");
         }
         super::reasons::check_reason_keys(&label.reasons).with_context(|| at.clone())?;
@@ -268,16 +360,31 @@ pub fn load_current_labels(path: &Path, pool: &[FixtureRow]) -> Result<CurrentLa
     // and then restored to A has a valid A label again (Codex review #4).
     // Rows are oldest first, so a later match simply replaces an earlier one.
     let mut answers = HashMap::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut seeds = std::collections::HashSet::new();
-    for (id, answer, hash) in load_label_rows(path)? {
-        if answer.source == Source::Seed {
-            seeds.insert(id.clone());
+    let mut borderline = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut seeds = HashSet::new();
+    for row in load_label_rows(path)? {
+        if row.source == Source::Seed {
+            seeds.insert(row.id.clone());
         }
-        if present.get(id.as_str()) == Some(&hash) {
-            answers.insert(id.clone(), answer);
+        if present.get(row.id.as_str()) == Some(&row.hash) {
+            // The newest matching row decides: binary answer or borderline.
+            match row.value.truth() {
+                Some(truth) => {
+                    borderline.remove(&row.id);
+                    let answer = Answer {
+                        truth,
+                        source: row.source,
+                    };
+                    answers.insert(row.id.clone(), answer);
+                }
+                None => {
+                    answers.remove(&row.id);
+                    borderline.insert(row.id.clone());
+                }
+            }
         }
-        seen.insert(id);
+        seen.insert(row.id);
     }
     // Once a seed, always a seed (as in [`seed_ids`]): a restored older row
     // may say holdout, but a hand-picked post must stay out of the headline.
@@ -291,7 +398,7 @@ pub fn load_current_labels(path: &Path, pool: &[FixtureRow]) -> Result<CurrentLa
     for id in &seen {
         if !present.contains_key(id.as_str()) {
             removed += 1;
-        } else if !answers.contains_key(id) {
+        } else if !answers.contains_key(id) && !borderline.contains(id) {
             stale += 1;
         }
     }
@@ -299,15 +406,26 @@ pub fn load_current_labels(path: &Path, pool: &[FixtureRow]) -> Result<CurrentLa
         answers,
         stale,
         removed,
+        borderline,
     })
 }
 
-/// The pool posts that have a current human label, in pool order. Used by
-/// `run --labelled-only` so a third-party model is sent only the posts its
-/// use was approved for (CHAR-407: Parasail gets labelled posts only).
+/// The pool posts that have a current human label, borderline included, in
+/// pool order. Used by `run --labelled-only` so a third-party model is sent
+/// only the posts its use was approved for (CHAR-407: Parasail gets labelled
+/// posts only; Bryan's borderline posts are labelled posts).
 pub fn labelled_subset(pool: &[FixtureRow], labels: &CurrentLabels) -> Vec<FixtureRow> {
     pool.iter()
-        .filter(|r| labels.answers.contains_key(&r.id))
+        .filter(|r| labels.answers.contains_key(&r.id) || labels.borderline.contains(&r.id))
+        .cloned()
+        .collect()
+}
+
+/// The pool posts the labelling picker may offer: everything except posts
+/// already marked borderline (those have an answer; it just is not binary).
+pub fn pickable(pool: &[FixtureRow], labels: &CurrentLabels) -> Vec<FixtureRow> {
+    pool.iter()
+        .filter(|r| !labels.borderline.contains(&r.id))
         .cloned()
         .collect()
 }
@@ -630,6 +748,16 @@ mod meta_tests {
         // A directory where the file should be cannot be read.
         assert!(load_current_label_meta(dir.path(), &[]).is_err());
     }
+
+    /// Requirement: the same for seed provenance. A labels file that cannot
+    /// be read must be an error: reading it as "no seeds" would let a
+    /// hand-picked post be relabelled into the scored holdout.
+    #[test]
+    fn seed_ids_missing_file_is_empty_other_errors_are_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(seed_ids(&dir.path().join("nope.jsonl")).unwrap().is_empty());
+        assert!(seed_ids(dir.path()).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -663,10 +791,86 @@ mod props {
             for s in &stray {
                 answers.insert(s.clone(), Answer { truth: Truth::Toxic, source: Source::Holdout });
             }
-            let labels = CurrentLabels { answers, stale: 0, removed: 0 };
+            let labels = CurrentLabels { answers, stale: 0, removed: 0, borderline: HashSet::new() };
             let got: Vec<String> = labelled_subset(&pool, &labels).into_iter().map(|r| r.id).collect();
             let want: Vec<String> = pool.iter().zip(&labelled).filter(|(_, l)| **l).map(|(r, _)| r.id.clone()).collect();
             prop_assert_eq!(got, want);
+        }
+
+        // Invariant: `seed_ids` is exactly the ids with at least one seed
+        // row, whatever text the row describes and whatever came after it
+        // (once a seed, always a seed), borderline rows included.
+        #[test]
+        fn seed_ids_are_every_id_ever_seeded(
+            rows in prop::collection::vec((0u8..6, 0u8..3, 0u8..3), 0..30),
+        ) {
+            let values = [LabelValue::Toxic, LabelValue::Clean, LabelValue::Borderline];
+            let sources = [Source::Seed, Source::Holdout, Source::Diagnostic];
+            let mut lines = String::new();
+            let mut want = HashSet::new();
+            for (id, v, src) in &rows {
+                let source = sources[*src as usize];
+                if source == Source::Seed {
+                    want.insert(format!("p{id}"));
+                }
+                let l = serde_json::json!({"id": format!("p{id}"), "label": values[*v as usize],
+                    "source": source, "content_hash": "h"});
+                lines.push_str(&format!("{l}\n"));
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("labels.jsonl");
+            std::fs::write(&path, lines).unwrap();
+            prop_assert_eq!(seed_ids(&path).unwrap(), want);
+        }
+
+        // Invariant: for each post, the NEWEST label row whose hash matches
+        // its present text decides: toxic/clean puts it in `answers` with
+        // that truth, borderline puts it in `borderline` — never both. A
+        // labelled-only run sends exactly the posts in either; the picker
+        // offers every post except the borderline ones; and a post whose
+        // only rows are for other text is stale, borderline or not.
+        #[test]
+        fn the_newest_matching_row_decides_answer_or_borderline(
+            posts in prop::collection::vec(
+                prop::collection::vec((0u8..3, any::<bool>()), 0..5), 1..12),
+        ) {
+            let pool: Vec<FixtureRow> = (0..posts.len()).map(|i| row(&format!("p{i}"))).collect();
+            let values = [LabelValue::Toxic, LabelValue::Clean, LabelValue::Borderline];
+            let mut lines = String::new();
+            for (i, rows) in posts.iter().enumerate() {
+                let id = format!("p{i}");
+                for (v, matches) in rows {
+                    let hash = if *matches { content_hash(&format!("post {id}")) } else { "old".into() };
+                    let l = serde_json::json!({"id": id, "label": values[*v as usize],
+                        "source": "holdout", "content_hash": hash});
+                    lines.push_str(&format!("{l}\n"));
+                }
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("labels.jsonl");
+            std::fs::write(&path, lines).unwrap();
+            let cur = load_current_labels(&path, &pool).unwrap();
+            let mut stale = 0;
+            for (i, rows) in posts.iter().enumerate() {
+                let id = format!("p{i}");
+                let newest = rows.iter().rev().find(|(_, m)| *m).map(|(v, _)| values[*v as usize]);
+                prop_assert_eq!(cur.answers.get(&id).map(|a| a.truth), newest.and_then(LabelValue::truth));
+                prop_assert_eq!(cur.borderline.contains(&id), newest == Some(LabelValue::Borderline));
+                if newest.is_none() && !rows.is_empty() { stale += 1; }
+            }
+            prop_assert_eq!(cur.stale, stale);
+            let sent: HashSet<String> = labelled_subset(&pool, &cur).into_iter().map(|r| r.id).collect();
+            let want: HashSet<String> = cur.answers.keys().chain(cur.borderline.iter()).cloned().collect();
+            prop_assert_eq!(sent, want);
+            let offered = pickable(&pool, &cur);
+            prop_assert_eq!(offered.len(), pool.len() - cur.borderline.len());
+            prop_assert!(offered.iter().all(|r| !cur.borderline.contains(&r.id)));
+            // `load_labels` (any text) never reports a borderline post.
+            let all = load_labels(&path).unwrap();
+            for (i, rows) in posts.iter().enumerate() {
+                let newest_any = rows.last().map(|(v, _)| values[*v as usize]);
+                prop_assert_eq!(all.get(&format!("p{i}")).map(|a| a.truth), newest_any.and_then(LabelValue::truth));
+            }
         }
     }
 }

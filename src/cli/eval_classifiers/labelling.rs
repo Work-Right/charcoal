@@ -17,7 +17,9 @@ use std::io::Write;
 use std::path::Path;
 
 use super::cache::VerdictRecord;
-use super::data::{load_current_labels, seed_ids, Answer, FixtureRow, Label, Source, Truth};
+use super::data::{
+    load_current_labels, seed_ids, Answer, FixtureRow, Label, LabelValue, Source, Truth,
+};
 use super::{content_hash, fnv1a};
 
 /// Salted so holdout membership is independent of the diagnostic sample.
@@ -205,10 +207,11 @@ fn read_answer<'a>(row: &'a serde_json::Value, at: &str) -> Result<Option<(&'a s
 /// The message names both halves of the way out, because someone who has
 /// ALREADY edited labels.jsonl lands here too while the old answer still sits
 /// in to-label.jsonl — telling them only "edit labels.jsonl" would loop.
-fn conflict_error(at: &str, saved: Truth) -> anyhow::Error {
-    let saved = match saved {
-        Truth::Toxic => "toxic",
-        Truth::Clean => "clean",
+fn conflict_error(at: &str, saved: impl Into<LabelValue>) -> anyhow::Error {
+    let saved = match saved.into() {
+        LabelValue::Toxic => "toxic",
+        LabelValue::Clean => "clean",
+        LabelValue::Borderline => "borderline",
     };
     anyhow::anyhow!(
         "{at}: that post is already in labels.jsonl as {saved}, but this row answers it differently. \
@@ -366,7 +369,13 @@ pub fn merge_labels(
     // labelled": an answer for an edited post must be merged, not skipped
     // (Codex fix 2). The new row is appended and, being newest, wins. The
     // `label` guard is handed this same set, so [`classify`] sees the same.
-    let existing = load_current_labels(labels_path, pool)?.answers;
+    let current = load_current_labels(labels_path, pool)?;
+    let existing = current.answers;
+    // Borderline posts are answered too, just not toxic or clean (CHAR-407).
+    let borderline = current.borderline;
+    // Where each post came from (kind, assistant suggestion, provenance):
+    // facts about the post, carried onto any row merge appends for it.
+    let meta = crate::cli::eval_classifiers::data::load_current_label_meta(labels_path, pool)?;
     // Read from every row, stale ones included: the stale seed label is
     // exactly the one being replaced, and its provenance must carry over.
     let seeds = seed_ids(labels_path)?;
@@ -408,6 +417,12 @@ pub fn merge_labels(
             // Refused before anything is appended, with the message `label`
             // gives: dropping the edit silently would lose it.
             RowStatus::ConflictsWithMerged { saved } => return Err(conflict_error(&at, saved)),
+            // A borderline label has no toxic/clean answer for `classify` to
+            // see, but it IS the saved answer: refuse like any other edit,
+            // or the borderline post would silently become scored truth.
+            RowStatus::Mergeable if borderline.contains(id) => {
+                return Err(conflict_error(&at, LabelValue::Borderline))
+            }
             RowStatus::Mergeable => {}
         }
         let pool_content = pool_text[id];
@@ -419,25 +434,36 @@ pub fn merge_labels(
         // disagreement-picked post into the headline rates. The one thing
         // carried over is seed provenance, taken from labels.jsonl itself
         // (never from to-label.jsonl, which a human edits): a relabelled
-        // seed stays out of the headline (Codex review #2, item 3).
+        // seed stays out of the headline (Codex review #2, item 3). Likewise
+        // a post that already has a current label keeps that label's source
+        // (CHAR-407): adding reasons to an imported --all-holdout post must
+        // not move it out of the headline, nor into it.
         let source = if seeds.contains(id) {
             Source::Seed
+        } else if let Some(a) = existing.get(id) {
+            a.source
         } else {
             source_for(id)
         };
+        let m = meta.get(id).cloned().unwrap_or_default();
         let label = Label {
             id: id.to_string(),
-            label: truth,
+            label: truth.into(),
             source,
             note,
             // The pool's text — checked equal to the shown text above when
             // the row carries it — is what this answer describes.
             content_hash: content_hash(pool_content),
             reasons,
-            // A relabel through `label` is the human's own answer, with no
-            // assistant suggestion behind it.
-            provenance: None,
-            claude_said: None,
+            // Carried over, not cleared: they describe how the post was
+            // found, which a new answer does not change. Without this, a
+            // merge that only adds reasons would drop an imported post out
+            // of the provenance, OVERRULED and breakdown sections.
+            provenance: m.provenance,
+            claude_said: m.claude_said,
+            kind: m.kind,
+            claude_category: m.claude_category,
+            claude_confidence: m.claude_confidence,
         };
         // Even two agreeing answers are an error: the human should fix the
         // file rather than have the last one silently win on reload.
@@ -504,6 +530,76 @@ mod tests {
             .map(|i| format!("o{i}"))
             .find(|id| !in_holdout(id))
             .unwrap()
+    }
+
+    /// Requirements (code review, CHAR-407), for a post the importer
+    /// labelled: (1) `--merge` adding reasons keeps the post's source, so
+    /// an --all-holdout post does not drop out of the headline when its id
+    /// hashes to diagnostic; (2) it carries the post's kind, provenance and
+    /// assistant fields onto the new row, so the report's provenance and
+    /// breakdown sections still see it; (3) a borderline post cannot be
+    /// silently turned into a toxic/clean answer by a merge.
+    #[test]
+    fn merge_respects_what_the_importer_recorded() {
+        use crate::cli::eval_classifiers::data::{load_current_label_meta, PostKind};
+        let dir = tempfile::tempdir().unwrap();
+        let o = other_id(); // hashes to diagnostic
+        let b = holdout_id();
+        let pool = vec![row(&o), row(&b)];
+        let labels = dir.path().join("labels.jsonl");
+        let line = |id: &str, label: &str| {
+            serde_json::json!({"id": id, "label": label, "source": "holdout",
+                "content_hash": content_hash(&format!("post {id}")), "kind": "reply",
+                "provenance": "claude-filtered-high-confidence", "claude_said": "toxic",
+                "claude_category": "Mockery", "claude_confidence": "medium"})
+            .to_string()
+        };
+        std::fs::write(
+            &labels,
+            format!("{}\n{}\n", line(&o, "toxic"), line(&b, "borderline")),
+        )
+        .unwrap();
+        let to_label = dir.path().join("to-label.jsonl");
+        std::fs::write(
+            &to_label,
+            format!(r#"{{"id":"{o}","content":"post {o}","label":"toxic","note":"sarcastic","reasons":["mockery"]}}"#),
+        )
+        .unwrap();
+        assert_eq!(merge_labels(&to_label, &labels, &pool).unwrap().merged, 1);
+        let cur = load_current_labels(&labels, &pool).unwrap();
+        assert_eq!(cur.answers[&o].source, Source::Holdout, "(1) source kept");
+        // The human's note is saved with the answer (a blank one is not:
+        // see the first row of the borderline attempt below).
+        let rows = std::fs::read_to_string(&labels).unwrap();
+        assert!(
+            rows.lines()
+                .last()
+                .unwrap()
+                .contains(r#""note":"sarcastic""#),
+            "{rows}"
+        );
+        let meta = load_current_label_meta(&labels, &pool).unwrap();
+        assert_eq!(meta[&o].kind, Some(PostKind::Reply), "(2) kind carried");
+        assert_eq!(meta[&o].claude_category.as_deref(), Some("Mockery"));
+        assert_eq!(meta[&o].claude_said, Some(Truth::Toxic));
+        assert_eq!(
+            meta[&o].provenance.as_deref(),
+            Some("claude-filtered-high-confidence")
+        );
+
+        std::fs::write(
+            &to_label,
+            format!(r#"{{"id":"{b}","content":"post {b}","label":"clean","note":""}}"#),
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&labels).unwrap();
+        assert!(
+            !before.contains(r#""note":"""#),
+            "a blank note is not saved: {before}"
+        );
+        let err = format!("{:#}", merge_labels(&to_label, &labels, &pool).unwrap_err());
+        assert!(err.contains("as borderline"), "(3) {err}");
+        assert_eq!(std::fs::read_to_string(&labels).unwrap(), before);
     }
 
     /// Requirement (code review + Codex, CHAR-407): reasons ticked on a post

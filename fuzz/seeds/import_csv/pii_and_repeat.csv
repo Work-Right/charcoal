@@ -1,2 +1,2 @@
-id,text,label,reasons
-a,see at://did:plc:abc123/app.bsky.feed.post/xyz and did:plc:zzz,toxic,"threat,threat"
+id,kind,text,label,reasons,claude_category
+a,post,see at://did:plc:abc123/app.bsky.feed.post/xyz and did:plc:zzz,toxic,"threat,threat",about @x.bsky.social

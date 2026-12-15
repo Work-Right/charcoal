@@ -66,8 +66,10 @@ enum EvalAction {
         #[arg(long)]
         merge: bool,
     },
-    /// Import a hand-labelled CSV (id, text, label; optional parent_text,
-    /// reasons, note) into pool.jsonl and labels.jsonl.
+    /// Import a hand-labelled CSV (id, kind, text, label; optional
+    /// parent_text, reasons, note, claude_said, claude_category,
+    /// claude_confidence) into pool.jsonl and labels.jsonl. kind is
+    /// post|reply|quote; label is toxic|clean|borderline.
     Import {
         /// The CSV file.
         file: std::path::PathBuf,
@@ -1235,12 +1237,15 @@ async fn main() -> Result<()> {
                         let labels = data::load_current_labels(&labels_path, &pool)?;
                         print!("{}", report::stale_labels_note(labels.stale));
                         print!("{}", report::removed_labels_note(labels.removed));
+                        // A borderline post is answered, just not toxic or
+                        // clean: never offer it for labelling again.
+                        let pickable = data::pickable(&pool, &labels);
                         let answers = labels.answers;
                         // Seed provenance lives only in labels.jsonl, so a
                         // stale seed is shown (and counted) as a seed.
                         let seeds = data::seed_ids(&labels_path)?;
                         let picked =
-                            labelling::pick_for_labelling(&pool, &per_model, &answers, &seeds);
+                            labelling::pick_for_labelling(&pickable, &per_model, &answers, &seeds);
                         let saved_reasons = data::load_current_reasons(&labels_path, &pool)?;
                         labelling::write_to_label(
                             &to_label,
@@ -1271,7 +1276,7 @@ async fn main() -> Result<()> {
                         &file, &dir, dry_run, &opts,
                     )?;
                     println!(
-                        "{}{} rows checked ({} toxic, {} clean); PII scrub changed {} row{}",
+                        "{}{} rows checked ({} toxic, {} clean, {} borderline); PII scrub changed {} row{}",
                         if dry_run {
                             "DRY RUN — nothing written. "
                         } else {
@@ -1280,9 +1285,22 @@ async fn main() -> Result<()> {
                         parsed.rows.len(),
                         s.toxic,
                         s.clean,
+                        s.borderline,
                         parsed.scrubbed_rows,
                         if parsed.scrubbed_rows == 1 { "" } else { "s" }
                     );
+                    {
+                        use charcoal::cli::eval_classifiers::data::PostKind;
+                        let count =
+                            |k: PostKind| parsed.rows.iter().filter(|r| r.kind == k).count();
+                        println!(
+                            "kinds: {} post, {} reply ({} without parent_text, sent alone), {} quote (quoted post not sent, as in production)",
+                            count(PostKind::Post),
+                            count(PostKind::Reply),
+                            parsed.replies_without_parent,
+                            count(PostKind::Quote)
+                        );
+                    }
                     println!(
                         "{} posts and {} labels {}; {} already imported unchanged",
                         s.posts_added,
@@ -1306,6 +1324,7 @@ async fn main() -> Result<()> {
                     let labels = data::load_current_labels(&labels_path, &pool)?;
                     print!("{}", report::stale_labels_note(labels.stale));
                     print!("{}", report::removed_labels_note(labels.removed));
+                    let borderline = labels.borderline;
                     let answers = labels.answers;
                     let prices = cost::load_pricing(&dir.join("pricing.json"))?;
                     let mut loaded = Vec::new();
@@ -1334,6 +1353,17 @@ async fn main() -> Result<()> {
                             )
                         )
                     );
+                    {
+                        use charcoal::cli::eval_classifiers::provenance_report as prov;
+                        print!(
+                            "{}",
+                            prov::render_borderline(
+                                borderline.len(),
+                                &prov::borderline_stats(&loaded, &borderline)
+                            )
+                        );
+                        print!("{}", prov::render_breakdowns(&loaded, &answers, &meta));
+                    }
                     if let Some((_, recs)) = loaded.iter().find(|(m, _)| m == "s1-bundle") {
                         let ticked = data::load_current_reasons(&labels_path, &pool)?;
                         print!(

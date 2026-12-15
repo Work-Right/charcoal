@@ -14915,6 +14915,28 @@
       "created_at": "2026-12-15T14:28:12.228158-08:00",
       "updated_at": "2026-12-15T14:28:12.228158-08:00",
       "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"a2a0c70\",\"confidence\":85}"
+    },
+    {
+      "id": 1366,
+      "change_id": "d9b5810b-c912-4b42-8688-865f6ae3b582",
+      "node_type": "action",
+      "title": "CHAR-407: importer v3 — kind column (production-faithful quote/reply content), borderline label kept out of scoring, claude_category/confidence stored + report breakdowns",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:52:46.440776-08:00",
+      "updated_at": "2026-12-15T14:52:46.440776-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"commit\":\"32a0ae7\",\"confidence\":85,\"files\":[\"src/cli/eval_classifiers/import.rs\",\"src/cli/eval_classifiers/data.rs\",\"src/cli/eval_classifiers/provenance_report.rs\",\"src/main.rs\"]}"
+    },
+    {
+      "id": 1367,
+      "change_id": "bae815ef-2036-4222-9f86-7b13f6d47752",
+      "node_type": "decision",
+      "title": "Borderline = third value in labels.jsonl only; in-memory Truth stays binary and loaders route borderline to CurrentLabels.borderline, so no metric can count it as clean. Quotes sent as own text (production gather.rs has no quote envelope); quoted post dropped, not stored.",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-15T14:52:49.306625-08:00",
+      "updated_at": "2026-12-15T14:52:49.306625-08:00",
+      "metadata_json": "{\"branch\":\"sesh/char-407-parasail-system-one-client\",\"confidence\":85}"
     }
   ],
   "edges": [
@@ -30449,6 +30471,28 @@
       "weight": 1.0,
       "rationale": "result",
       "created_at": "2026-12-15T14:28:16.576611-08:00"
+    },
+    {
+      "id": 1423,
+      "from_node_id": 1363,
+      "to_node_id": 1367,
+      "from_change_id": "9adf1634-44da-474a-9272-1b4a11cb2343",
+      "to_change_id": "bae815ef-2036-4222-9f86-7b13f6d47752",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Spec revision: borderline label, kind column, claude category/confidence",
+      "created_at": "2026-12-15T14:52:49.313475-08:00"
+    },
+    {
+      "id": 1424,
+      "from_node_id": 1367,
+      "to_node_id": 1366,
+      "from_change_id": "bae815ef-2036-4222-9f86-7b13f6d47752",
+      "to_change_id": "d9b5810b-c912-4b42-8688-865f6ae3b582",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "Implements",
+      "created_at": "2026-12-15T14:52:49.319152-08:00"
     }
   ],
   "documents": [

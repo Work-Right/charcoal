@@ -1,4 +1,4 @@
-id,text,label,claude_said
-a,fine,clean,toxic
-b,lol,toxic,TOXIC
-c,x,clean,unsure
+id,kind,text,label,claude_said
+a,post,fine,clean,toxic
+b,post,lol,toxic,TOXIC
+c,post,x,clean,unsure

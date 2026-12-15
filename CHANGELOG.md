@@ -49,6 +49,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   posts, and S1 models refuse to run without it, because Parasail is approved
   for labelled posts only. Labels can carry ticked reasons, and the report
   scores how well S1's reasons match them. Eval-only: production is unchanged.
+  `eval-classifiers import` brings a hand-labelled CSV into the eval in one
+  step. It is strict, names the row of every problem, scrubs leftover handles
+  and DIDs, and writes nothing until the whole file passes. Each post's text
+  is built the way the scan pipeline builds it: a reply with its parent, and a
+  quote on its own text, since production sends quotes without the quoted
+  post. Labels may be `borderline`; those posts are sent to models but kept
+  out of every accuracy figure, and the report shows how often each model
+  flags them. Labels can record an assistant's suggestion, category and
+  confidence. The report then prints a caveat for the assistant-filtered set,
+  scores the posts where Bryan overruled it, and splits results by
+  confidence, category and kind of post.
 - #404 — `charcoal eval-classifiers`: compares classifiers (today CoPE-B and
   Detoxify; Jev, Clef and Strands Decider follow in Part B) on the same posts.
   Headline false-alarm and miss rates come from a fixed hash-chosen holdout;
