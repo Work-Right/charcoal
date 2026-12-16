@@ -1,5 +1,5 @@
 //! Integration tests for label API endpoints.
-//! Run: cargo test --features web --test web_labels
+//! Run: cargo test --features web --test it web_labels::
 
 #[cfg(feature = "web")]
 mod tests {

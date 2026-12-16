@@ -1,5 +1,261 @@
 [
   {
+    "hash": "5b379fde5f3c4b05d14a6911ded0bc8d98c963d4",
+    "short_hash": "5b379fd",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:47:13-08:00",
+    "message": "refactor(CHAR-407): rename the Claude provenance tag to claude-flagged\n\nThe export includes medium-confidence flags, so\nclaude-filtered-high-confidence mislabelled the data. The caveat keys on\nthe CLAUDE_FILTERED constant, so it still appears for the new tag.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 8
+  },
+  {
+    "hash": "2767d64651fd96b664b571a435351a357ac2b40d",
+    "short_hash": "2767d64",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:45:17-08:00",
+    "message": "feat(CHAR-407): import kind, borderline and Claude category/confidence\n\nThe Claude Desktop export now has kind, borderline labels and the\nassistant category and confidence.\n\n- kind (post|reply|quote) is required. Content is built as the scan\n  pipeline builds it: a reply in the [Parent post]/[Reply] envelope, a post\n  or quote as its own text. Production has no quote envelope, so a\n  quote parent_text (the quoted post) is dropped: never stored or sent.\n- label accepts borderline. It is a third value in labels.jsonl only;\n  the in-memory Truth stays binary and loaders route borderline posts to\n  CurrentLabels.borderline, so no accuracy figure or McNemar test can\n  count one as clean. They are sent in labelled-only runs, never offered\n  for labelling again, and get their own BORDERLINE flag-rate section.\n- claude_category (scrubbed) and claude_confidence are stored, never\n  mapped to reason families; the report splits holdout results by\n  confidence, category and kind. The caveat now says every clean post is\n  a Claude false positive and every toxic post Claude-confirmed.\n\nCode review fixes: a re-import with corrected metadata writes a new\nrow instead of reporting unchanged; an already-labelled post keeps its\nsource on re-import and on merge (no promotion into, or demotion out\nof, the headline); seeds stay seeds in the import summary; merge\nrefuses to overwrite a borderline label and carries the post metadata\nforward; appends survive a file with no trailing newline.\n\nProperty tests for every rule, fuzz target and seeds updated (592k runs,\nno crash), mutation-tested on the diff with every survivor killed or\nshown equivalent.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 21
+  },
+  {
+    "hash": "32a0ae73cad191e0484e81d68097e75d931e9d43",
+    "short_hash": "32a0ae7",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:39:46-08:00",
+    "message": "test(CHAR-407): pin the Claude Desktop export layout\n\nid,parent_text,text,label,reasons,claude_said with no note column, reasons\nas one quoted field and claude_said sometimes blank imports cleanly; the\nexport's placeholders (@user, [link], [did]) are never touched by the\nbackstop scrub (property test), so they are not counted as changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "a2a0c7052c17908929104801cf045e9aa4178fef",
+    "short_hash": "a2a0c70",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:27:11-08:00",
+    "message": "test(CHAR-407): kill provenance-report mutation survivors\n\nOVERRULED block counts, the none case, per-model rate lines, and the\nlabel-meta loader's missing-file vs read-error split are now asserted.\nTargeted cargo-mutants: 20/20 caught. Only main -> Ok(()) survives\n(CLI wiring, outside lib tests).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "559495435bb3cb1461deb295fac786670e3dc148",
+    "short_hash": "5594954",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:03:51-08:00",
+    "message": "feat(CHAR-407): label provenance, claude_said and the overruled report\n\nBryan's 600+ labels were pre-filtered by Claude (only its high-confidence\nposts were shown to him; he confirmed or overruled each). Decided by the\ncoordinating session (reversible):\n\n- import --all-holdout counts every imported label in the scored holdout\n  (Claude is not a compared model, so this is not the disagreement-picked\n  bias the diagnostic section guards against); explicit, not a default\n- import --provenance <tag> stores the tag on every label; the report prints\n  a CAVEAT block whenever tagged labels are scored (easy cases, gaps\n  compressed, no borderline posts, anchored on the suggestion)\n- optional claude_said column; the report's OVERRULED section scores every\n  model on holdout posts where the human corrected the assistant, with\n  counts and Wilson intervals\n- relabels through label --merge carry no provenance (a human answer)\n\nProperty tests for parsing, overrule counting, holdout under --all-holdout,\ntag validation and the exact per-model overruled scoring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 10
+  },
+  {
+    "hash": "c5e49ca5076bf8c9dabc98d5e9756be010a03f79",
+    "short_hash": "c5e49ca",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:56:59-08:00",
+    "message": "test(CHAR-407): kill importer mutation survivors\n\nScrub count covers parent and note, re-import with new reasons appends a\nlabel rather than refusing, and holdout counts per class are exact.\ncargo-mutants on import.rs: all viable mutants caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "08dda47bb99a51e2c1944ca8c5b9bbe028c81ed4",
+    "short_hash": "08dda47",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:28:19-08:00",
+    "message": "test(CHAR-407): kill second-round mutation survivors\n\n- true-up test now has prior spend, so reserved = spent - before is checked\n- token estimate pinned to exactly bytes + 64 (bound, not inflated)\n- meter admits spend up to (not past) the cap: free requests pass a $0 cap\n- unreachable NaN branch in admit removed (cap and price are cleaned)\n\nRemaining survivors, justified: main -> Ok(()) (CLI wiring, not in lib\ntests; the guard it calls is property-tested and was shown live) and\ntrue_up > vs >= (adding 0.0 is a no-op; equivalent).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
+    "hash": "2ea06245f6ecdd5b3e720b876d909c7f259a09af",
+    "short_hash": "2ea0624",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:08:27-08:00",
+    "message": "docs(CHAR-407): changelog describes the Parasail System One path\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "e89637653567f64584df70cd8f6f488c02b2d4cb",
+    "short_hash": "e896376",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:47:13-08:00",
+    "message": "fix(CHAR-407): code-review findings\n\n- run refuses s1-* models without --labelled-only, so the Parasail\n  approval (labelled posts only) is enforced in code, not just the README\n- verdicts keep the backend confidence (S1: the master probability), and\n  the S1 threshold is part of its policy version, so changing the cut\n  re-judges cached verdicts\n- label --merge reports reasons ticked on an already-saved answer instead\n  of dropping them silently\n- S1 mode is looked up from its eval name (S1Mode::from_eval_name)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 9
+  },
+  {
+    "hash": "bf881eda62f35e102614b64442a708c5c28f10ef",
+    "short_hash": "bf881ed",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:25:58-08:00",
+    "message": "merge(CHAR-407): bring in the unmerged S1 eval design branch\n\nfeat/407-cope-b-s1-design (4841413) was reviewed but never PR'd. It holds the\nreason families, reasons on labels, the reason report and an S1 client for\nZentropi's hosted /v1/multilabel API. Merged whole rather than ported so its\nhistory and tests come along; the transport is replaced next.\n\nConflicts: KNOWN_MODELS and pricing.json gain both local-cope-b (#437) and\ns1-master/s1-bundle; local-cope-b now returns an EvalModel.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 0
+  },
+  {
+    "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
+    "short_hash": "e6644b0",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T19:51:53-08:00",
+    "message": "feat(439): switch issue tracking from chainlink to Jira CHAR\n\nCharcoal now uses Jira project CHAR as its only tracker. Every chainlink\nissue was imported one-to-one (#N is CHAR-N; 441 items, 33 links, verified).\n\n- .project-template.json marks the project as tracker=jira, key CHAR\n- template sync: git guardrails move to permissions.deny in\n  .claude/settings.json; the chainlink hooks (work-check, prompt-guard,\n  session-start, post-edit-check, pre-web-check), safe-fetch MCP,\n  hook-config and .chainlink/rules are deleted\n- new Jira key CI check (jira-key.yml + check_pr_title.py): a PR title\n  must name a CHAR item; staging -> main promotions are exempt\n- install-hooks.sh: tracker gating hand-ported so the #367 pre-push\n  selection survives; pre-commit no longer exports or backs up issues.db\n- .sesh/config.json and link-shared-dbs.sh stop linking issues.db\n- CLAUDE.md: Jira workflow, quoted JQL key, old #N == CHAR-N\n- charcoal copy of the import tool removed; it lives in project-template\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 47
+  },
+  {
+    "hash": "ad5f35a883dbc9f882901fe42ab0ebfc9eed99d6",
+    "short_hash": "ad5f35a",
+    "author": "Bryan Guffey",
+    "date": "2026-12-09T08:55:41-08:00",
+    "message": "fix(440): quote the project key in JQL (CHAR is a reserved word)\n\nThe first real run into CHAR failed on its first search, before creating\nanything: JQL rejects a bare `project = CHAR`. CHARX never hit this.\nAdds jql_quote with a round-trip property test.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "5eba06d722bd1fd252ae5f65fcffdae9f3f7947d",
+    "short_hash": "5eba06d",
+    "author": "Bryan Guffey",
+    "date": "2026-11-25T13:00:37-08:00",
+    "message": "fix(440): Blocks links were created backwards; verify now checks direction\n\nJira gives the item named as inwardIssue the type's outward verb, so the\nfirst CHARX dry run recorded \"#257 blocks #182\" instead of the reverse.\nverify only compared link counts, so it reported 0 problems. It now\ncompares (blocker, blocked) pairs, and a property test pins the reading.\nCHARX: deleted the 2 bad links, re-ran, verify clean; confirmed by JQL\nlinkedIssues(\"CHARX-257\", \"is blocked by\") = CHARX-182.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "0fe35a6a99b3dfee3a1f6d15805a7c5bd8afc062",
+    "short_hash": "0fe35a6",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T19:34:45-08:00",
+    "message": "feat(440): chainlink → Jira import script with property tests\n\nCreates items one at a time in chainlink ID order so #N == CHAR-N, and\nstops on the first key mismatch. Resumable after a crash, plus a\nread-only verify. Bodies are built as ADF rather than wiki markup,\nbecause 81 issues contain a literal [ and 22 contain {, and Jira wiki\nmarkup would misread both. 20 property tests; 28/28 hand-made mutants\nkilled.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "3430555130848ed495d0af9bc2af6872370fe355",
+    "short_hash": "3430555",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T19:26:44-08:00",
+    "message": "docs(439): Teamwork Collection Premium means 700 Rovo credits\n\nWith 10x the credit budget, Rovo triage on create and the Release Notes\nDrafter on version release move into the workflow instead of on-demand.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "be2f379ecf55d544a60057ccd8200f48bde614c5",
+    "short_hash": "be2f379",
+    "author": "Bryan Guffey",
+    "date": "2026-11-24T16:40:32-08:00",
+    "message": "docs(439): record decisions and next steps for the Jira migration\n\nTemplate gets a tracker setting (chainlink|jira) so projects can move one\nat a time; charcoal pilots. git merge allowed. Deciduous review deferred.\nProjects are created in the UI because the MCP cannot create them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "4d1e6110c75f5b4d99178957485294bce1fa7c42",
+    "short_hash": "4d1e611",
+    "author": "Bryan Guffey",
+    "date": "2026-11-22T00:14:39-08:00",
+    "message": "docs(439): slim the Jira migration plan\n\nJira becomes the only tracker, the issue rule is enforced once at merge\n(PR title key check), the git blocklist moves to native Claude Code\npermissions, and the chainlink hooks and session machinery are deleted.\nRecords why Beads and the hook-rebuild option were rejected.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "c6092f6d65b6a771b153246ce47c97a7b410448e",
+    "short_hash": "c6092f6",
+    "author": "Bryan Guffey",
+    "date": "2026-11-21T23:46:40-08:00",
+    "message": "docs(439): research chainlink → Jira Cloud migration\n\nInventory of what chainlink does here (tracking vs guardrails), the\nAtlassian MCP v2 / Automation / Rovo capabilities that matter, a target\nCHAR project setup, the issue-gate redesign, and an import plan that\nkeeps #N == CHAR-N.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "6525241fd4245472f04b943ce04294496a34d3d5",
+    "short_hash": "6525241",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T23:06:52-08:00",
+    "message": "docs(437): say parse_batch_response is test/fuzz-only\n\nPR-Agent on #173 flagged its fixed runpod-cope-b timing label. No client\nrequest uses it; the real paths pass the client's own name().\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "3472ac4e05df0419c88f445dcd956c2e4d934b90",
+    "short_hash": "3472ac4",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T22:48:18-08:00",
+    "message": "fix(437): refuse a policy label that does not match the loaded policy\n\n/code-review: the server reported whatever POLICY_VERSION it was given\nwhile classifying with the checked-out policy.txt, so a draft policy\nwould be scored as the deployed one and pass the client's policy check.\nA deployed label (policy-<sha>-<date>, as the image build derives it)\nis now accepted only if policy.txt is byte-identical to that file at\n<sha>; drafts run under a draft- label that can never equal a deployed\nversion; anything else is refused. Checked before the model loads.\n\nVerified live: the deployed label passes on the current policy, and an\nedited policy.txt, an unknown commit and a bare label are all refused.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
+    "hash": "1c35a06f325271ed78d627800982e29490af5437",
+    "short_hash": "1c35a06",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T22:25:01-08:00",
+    "message": "feat(437): local CoPE-B server speaking the RunPod wire format\n\nengine.py holds the classification logic behind a small backend\ninterface (MlxBackend for real runs, a fake in tests): thinking mode\noff plus a transformers token-parity guard, and the policy prefix\nreused by snapshot/restore, never trim. server.py serves POST /runsync\nand GET /status/{id} in the RunPod envelope on loopback only, refuses\nto start without POLICY_VERSION, and isolates a failing post to its\nown ok:false slot. classify_local.py local now runs through the same\nengine.\n\nTests: Hypothesis properties (verdict independent of earlier posts,\nprefix reuse == full prompt, slot shape, batch alignment, loopback-only)\nplus HTTP round-trips; 8 deliberate breaks all caught. Live: 100/100 vs\nthe RunPod reference through the new engine, 4.7 cls/s.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 8
+  },
+  {
+    "hash": "f86f2f67b6d9076382c68e8c493d24be7e587f38",
+    "short_hash": "f86f2f6",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T22:14:02-08:00",
+    "message": "Merge pull request #171 from Work-Right/sesh/run-zentropi-model-on-mac-mini",
+    "files_changed": 0
+  },
+  {
+    "hash": "5d52f0ee68f1a36e5ed08932a10a060ff5372f63",
+    "short_hash": "5d52f0e",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T22:03:03-08:00",
+    "message": "docs(435): classify_local.py docstring no longer claims a 90% bar\n\nPR-Agent on #171: the bar is read from classify_gate.rs (85% today).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "b78602d138009a9477ed2e1cd2b4d329490ec979",
+    "short_hash": "b78602d",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T21:22:05-08:00",
+    "message": "docs(437): spec and TDD plan for a local CoPE-B backend\n\nGroundwork only; RunPod stays the production classifier. The local\nbackend serves the RunPod wire format from a loopback Python/MLX\nserver, is buildable only by name for gate/compare/eval tooling (never\nvia CHARCOAL_CLASSIFIER), and carries its own model_id so its verdicts\nnever share cache rows with production.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "e46e71d8b63d8927d4186c7dbd4a209d3e76ee1b",
+    "short_hash": "e46e71d",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T20:39:20-08:00",
+    "message": "fix(435): disable mlx-lm thinking mode; local CoPE-B matches prod 100/100\n\nmlx-lm enables thinking mode by default, which injects a <|think|>\nsystem turn that production (transformers via vLLM) never sends. That,\nnot MLX maths, caused the 3 missed identity-hostility posts. With\nenable_thinking=False the prompt tokens match transformers exactly and\nthe 8-bit model agrees with the RunPod endpoint on 100/100.\n\nAdds a guard that exits if the MLX prompt tokens differ from the\ntransformers rendering (verified by re-enabling thinking), and the\ndiff_layers.py tool that found it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
+    "hash": "a7ce874d30572cb6de5411738114b941974e24b5",
+    "short_hash": "a7ce874",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T18:56:25-08:00",
+    "message": "feat(435): HF reference tiebreaker shows MLX Gemma 4 diverges\n\ntransformers on CPU matches production vLLM on all 7 rows; MLX misses\n3 identity-hostility posts at both 8-bit and bf16, so the gap is the\nMLX gemma4_text implementation, not quantization.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "ee86f42770e84e1cfdd6e99b6363b65e15191d36",
+    "short_hash": "ee86f42",
+    "author": "Bryan Guffey",
+    "date": "2026-11-20T18:36:57-08:00",
+    "message": "feat(435): run CoPE-B locally on Apple Silicon with MLX\n\nSpike harness: classify the A/B sample with an 8-bit MLX conversion,\nfetch reference verdicts from the RunPod endpoint, and compare with the\nclassify-gate bar. Reuses the policy prefix via cache snapshot/restore,\nbecause Gemma 4 sliding-window layers make trimming a wrapped cache\ncorrupt the prefix.\n\nMeasured: 5.1 classifications/s, 27.8 GB peak, identical labels with\nand without the prefix cache.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "e6a721474b918638152f76b0fc710a68812a5437",
+    "short_hash": "e6a7214",
+    "author": "Bryan Guffey",
+    "date": "2026-11-13T20:01:45-08:00",
+    "message": "chore: re-sync from project-template ddf8715\n\nBrings in #72 (work-check round 2: arithmetic << is not a heredoc,\n./ and :/ paths hit the core blocks, --show-scope is a write, HOME= before\ngit counts as hooks-off, a merge needs pre-merge-commit installed, cloud\nsessions cannot commit or push on/to main) and #73 (backup scripts round\n2: one SQLite snapshot per backup, upload before writing a lower row\ncount, link-shared-dbs skips an already-shared folder, restore-dbs\nrefuses a DB with -wal/-shm beside it without --force).\n\ninstall-hooks.sh is the template version with charcoal's #367\naffected-tests pre-push gate re-ported under the .hookenv loader,\nunchanged. .gitattributes and .sesh/config.json keep charcoal's.\n\nRefs #434\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 6
+  },
+  {
+    "hash": "69260e461813e1ee4ec4ea7987df42d1a4cf304b",
+    "short_hash": "69260e4",
+    "author": "Bryan Guffey",
+    "date": "2026-11-13T18:11:06-08:00",
+    "message": "chore: re-sync from project-template ffee501\n\nBrings in #66 (backups fail closed on a corrupt DB or unreadable row\ncount; linked folders backed up; restore writes through links), #67 (no\nstaging of untracked empty exports), #69 (work-check blocks only git\ncommands bash actually runs, e.g. no longer a git merge mention in a\nmessage; refuses commit/merge/push when pre-commit or pre-push is not\ninstalled) and #70 (BACKUP_S3_PREFIX; .env mode 600).\n\ninstall-hooks.sh is the template version with charcoal's #367\naffected-tests pre-push gate re-ported under the .hookenv loader,\nunchanged from the previous commit. .gitattributes and .sesh/config.json\nkeep charcoal's versions.\n\nRefs #434\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
+    "hash": "d711dc4b84df32ba86619572608200ff824eabab",
+    "short_hash": "d711dc4",
+    "author": "Bryan Guffey",
+    "date": "2026-11-12T23:43:49-08:00",
+    "message": "chore: sync from project-template (2026-11)\n\nCame in from project-template main (bfd9b99): the AI review workflows\n(PR-Agent + Claude Haiku 5.5) and Semgrep; core git blocks in work-check\nwith `git merge` now allowed; a pre-merge-commit hook; backup history\nwith a shrink guard; .hookenv loading in pre-push; cloud-setup.sh,\nrestore-dbs.sh --list/--from, and link-shared-dbs.sh.\n\nKept or restored:\n- pre-push keeps charcoal's #367 affected-tests gate. The template\n  version runs plain `cargo test` over everything (no --features web).\n- the CHARCOAL_MODEL_DIR default is dropped in favour of .hookenv,\n  documented in CLAUDE.md and README; .hookenv added to the Sesh copy list.\n- the dated-backup / 25-row sanity gate is dropped; the template's\n  history/ copies + shrink guard replace it.\n- .sesh/config.json stays charcoal's (custom setup, PORT handling).\n- .gitattributes keeps linguist-generated/-diff on the deciduous exports\n  alongside the template's keep-ours driver.\n\nRefs #434\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 19
+  },
+  {
+    "hash": "3119f9b1544b5edd4ad6785ee577ab0e2f954a53",
+    "short_hash": "3119f9b",
+    "author": "Bryan Guffey",
+    "date": "2026-11-12T21:41:14-08:00",
+    "message": "Merge pull request #165 from Work-Right/staging\n\nchore(release): promote staging to main (#427 ONNX arena shrink, #432 Sesh config)",
+    "files_changed": 0
+  },
+  {
+    "hash": "e8f9740f8adf24a4340e63eb14a512b5ea5f4648",
+    "short_hash": "e8f9740",
+    "author": "Bryan Guffey",
+    "date": "2026-11-12T19:58:58-08:00",
+    "message": "fix(432): write the session PORT first in .env\n\nCodeRabbit on #166: filtering only `^PORT=` missed `export PORT=` and\n`PORT = …`, and appending PORT last left earlier ${PORT} references\nexpanding to nothing. dotenvy keeps the FIRST value it sees for a key\n(iter.rs load skips keys already set), so writing PORT as line one\nmakes the session port win however the rest of the file spells it;\nthe widened filter just drops the stale duplicates.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 3
+  },
+  {
     "hash": "7557204aad0c10e98952f0cf601c39c720f7f133",
     "short_hash": "7557204",
     "author": "Bryan Guffey",
@@ -685,7 +941,7 @@
     "author": "Bryan Guffey",
     "date": "2026-10-09T06:58:18-07:00",
     "message": "fix(387): the sweep needs the exact deadline it read; delete locks in the shared order\n\nCodex review:\n- pull_refresh_forward_if_streak now takes the deadline the sweep read and\n  writes only while next_refresh_at still equals it (and is ahead of now).\n  A failed full scan writes a fresh retry without touching the streak, so\n  \"still in the future\" alone let the sweep clobber it.\n- Postgres delete_user_data takes the scan_queue then users row locks up\n  front, the order apply_refresh_schedule and the sweep use; deleting\n  scan_state before users deadlocked against the sweep. (A separate,\n  pre-existing tick-vs-schedule order issue is logged as #405.)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_011A7Hxj42hpg7y8W875eVv3",
-    "files_changed": 8
+    "files_changed": null
   },
   {
     "hash": "0a3dd44be310f41d2471bc5149a4ec01c6e267f0",

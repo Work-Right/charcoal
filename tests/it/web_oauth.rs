@@ -1,11 +1,11 @@
-// tests/web_oauth.rs
+// tests/it/web_oauth.rs
 // Integration tests for the AT Protocol OAuth endpoints.
 //
 // Tests that require a real PDS (full OAuth flow) are marked #[ignore].
 // All other tests run in CI against a local in-memory test server.
 //
-// Run all: cargo test --features web --test web_oauth
-// Run ignored (manual): cargo test --features web --test web_oauth -- --ignored
+// Run all: cargo test --features web --test it web_oauth::
+// Run ignored (manual): cargo test --features web --test it web_oauth:: -- --ignored
 
 #[cfg(feature = "web")]
 mod tests {
@@ -629,7 +629,7 @@ mod tests {
     // `state.pending_oauth` — the same map `/api/auth/initiate` populates —
     // pointing `authorization_server.token_endpoint` at a `wiremock`
     // `MockServer`. `wiremock` is already a project dependency exercised the
-    // same way in tests/unit_classifier.rs, so this reuses existing test
+    // same way in tests/it/unit_classifier.rs, so this reuses existing test
     // infrastructure rather than inventing a new mocking framework. A plain
     // 200 JSON response satisfies `oauth_complete`: its `DpopRetry` middleware
     // only intervenes on 400/401 (nonce-challenge retry), so no DPoP-nonce

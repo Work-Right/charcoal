@@ -1,5 +1,5 @@
 //! oauth_sessions / action_batches / actions at the Database-trait level
-//! (#315). SQLite here; `tests/db_postgres.rs` mirrors every assertion.
+//! (#315). SQLite here; `tests/it/db_postgres.rs` mirrors every assertion.
 #![cfg(feature = "web")]
 
 use charcoal::db::sqlite::SqliteDatabase;

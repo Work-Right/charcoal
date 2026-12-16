@@ -210,7 +210,7 @@ fn avg_context_score_single_value() {
 // NLI audit-entry serde tests and should_rotate tests removed in the Phase 6.0
 // preflight: the NliAuditEntry type and the entry-age rotation helper no longer
 // exist. The generalized AuditWriter (rotation by UTC-date filename) and its
-// JSONL serde shape are covered in tests/unit_audit_log.rs.
+// JSONL serde shape are covered in tests/it/unit_audit_log.rs.
 
 // --- #230: model dir resolution ---
 

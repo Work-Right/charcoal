@@ -19,7 +19,7 @@ use tower::ServiceExt;
 const OTHER_USER: &str = "did:plc:admintest288otheruser";
 
 /// Missing models are a broken test environment, not a reason to pass. See the
-/// same constant in tests/web_scan_queue.rs.
+/// same constant in tests/it/web_scan_queue.rs.
 const MODELS_REQUIRED: &str = "ONNX models are required to build the test AppState. Run \
     `charcoal download-model`, then run the tests with \
     `CHARCOAL_MODEL_DIR=./models cargo test --features web` — test binaries do \

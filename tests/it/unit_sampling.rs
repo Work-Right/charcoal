@@ -1,4 +1,4 @@
-// tests/unit_sampling.rs
+// tests/it/unit_sampling.rs
 //
 // Tests for reply-inclusive post sampling types and partitioning logic.
 

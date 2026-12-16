@@ -1041,7 +1041,7 @@ async fn active_actions_lists_every_active_forward_row() {
 /// Seed `state.pending_oauth[state_param]` as a WRITE-CONSENT round-trip for
 /// `pending_did`, whose token exchange (against a fresh wiremock) returns
 /// `sub: authenticated_did` with `granted_scope`. Mirrors
-/// `seed_callback_state` in tests/web_oauth.rs.
+/// `seed_callback_state` in tests/it/web_oauth.rs.
 async fn seed_write_consent(
     state: &AppState,
     state_param: &str,
