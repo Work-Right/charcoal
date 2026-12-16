@@ -1,5 +1,29 @@
 [
   {
+    "hash": "d2404a60905b50932bd4da79098698384109018f",
+    "short_hash": "d2404a6",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:00:05-08:00",
+    "message": "chore(hooks): select tests/it modules in the pre-push gate\n\nThe integration tests are now modules of one `it` binary, so the\nchanged-file -> `--test <file>` mapping found nothing to run. A changed\ntests/it/<mod>.rs, or a changed src/ module a test file names, now adds\na `<mod>::` name filter for `cargo test --test it`; tests/it/main.rs\nruns the whole binary; top-level tests/*.rs files keep `--test`.\n\nThe `it` run is separate from the `--lib` run because a name filter\napplies to every target in one cargo test, and would filter the\nlibrary unit tests down to nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "30fd61b3bc44cb8263532f93bff3f55ef4781952",
+    "short_hash": "30fd61b",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T11:59:52-08:00",
+    "message": "fix(tests): hold the scan_queue lock in the finish_full_scan_state tests\n\nBoth tests insert a RUNNING scan_queue row, and the admission tests\ncount running rows across the whole table against their cap. Neither\nheld scan_queue_test_lock, so the row could land between two claims\nin test_pg_claim_respects_the_concurrency_cap and refuse its second\nclaim (\"FIFO: the second-oldest row must be claimed second\", left:\nNone). Seen once in four full Postgres runs locally. The race predates\nthe tests/it move: all of these were already in the same binary.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "cbefc6811641d251bdf32206c65277112ce42d73",
+    "short_hash": "cbefc68",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T11:59:27-08:00",
+    "message": "refactor(tests): build the integration tests as one test binary\n\nCargo compiles every top-level file in tests/ as its own executable,\nand each one statically links the whole charcoal crate and all its\ndependencies. With 66 files that meant 66 near-identical binaries and\n66 link steps per test build, the main reason target/ grew past 180 GB.\n\nThe 65 files now live in tests/it/ as modules of one `it` binary\n(tests/it/main.rs lists them). Module names match the old file names,\nso a test formerly `unit_scoring::foo` in binary unit_scoring is now\n`unit_scoring::foo` in binary it, and the per-file feature gates\n(`#![cfg(feature = \"web\")]` etc.) keep working as module attributes.\n\ntests/onnx_memory_release.rs stays a separate binary on purpose: it\nasserts on its own process RSS from /proc, which other tests allocating\nin parallel would move.\n\nMeasured on a clean target/ with `cargo test --features web\n--all-targets --no-run`: 4.4 GB -> 2.0 GB (deps 3.6 GB -> 1.3 GB,\n6073 -> 2108 files). The same 1381 tests run before and after, with\nidentical names and outcomes (1378 pass, 3 ignored, 0 model skips).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 133
+  },
+  {
     "hash": "5b379fde5f3c4b05d14a6911ded0bc8d98c963d4",
     "short_hash": "5b379fd",
     "author": "Bryan Guffey",

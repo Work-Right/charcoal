@@ -13,11 +13,16 @@
 //! of the module file, so they compile to nothing without that feature, as
 //! they did when they were separate binaries.
 //!
-//! One test is NOT here on purpose: `tests/onnx_memory_release.rs` measures
-//! this process's resident memory from /proc, so it needs a process of its
-//! own. Other tests allocating in parallel would move the number it checks.
+//! Two binaries stay separate on purpose, because each needs a process to
+//! itself:
+//! - `tests/onnx_memory_release.rs` measures this process's resident memory
+//!   from /proc. Other tests allocating in parallel would move the number.
+//! - `tests/process_env.rs` holds every test that writes environment
+//!   variables. Here a write would leak into every module, and on Linux a
+//!   `setenv` racing C code's `getenv` can crash the run.
 //!
 //! Adding a test file: put it in `tests/it/` and add a `mod` line below.
+//! The `layout` module at the bottom fails if you forget either rule.
 
 mod cli_eval_classifiers;
 mod composition;
@@ -84,3 +89,74 @@ mod web_admin_scan_visibility;
 mod web_labels;
 mod web_oauth;
 mod web_scan_queue;
+
+/// Guards on the single-binary layout itself.
+mod layout {
+    use std::path::Path;
+
+    fn it_dir() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it")
+    }
+
+    /// Requirement: every `.rs` file in tests/it/ is compiled and run.
+    ///
+    /// Cargo only builds the modules main.rs declares. A file without its
+    /// `mod` line is silently skipped: not compiled, not linted, not run, and
+    /// a name filter for it matches zero tests and still passes. Before the
+    /// consolidation every tests/*.rs file was picked up automatically, so
+    /// this check is what keeps that guarantee.
+    #[test]
+    fn every_file_in_tests_it_has_a_mod_line() {
+        let main = include_str!("main.rs");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(it_dir()).expect("read tests/it") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if stem == "main" {
+                continue;
+            }
+            let declared = main.lines().any(|l| l.trim() == format!("mod {stem};"));
+            if !declared {
+                missing.push(stem.to_string());
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "tests/it files with no `mod` line in tests/it/main.rs (they never run): {missing:?}"
+        );
+    }
+
+    /// Requirement: no test in this binary writes process environment
+    /// variables. All modules share one process here, so a write would leak
+    /// into every other module, and on Linux a `setenv` racing C code's
+    /// `getenv` can crash the run. Such tests go in tests/process_env.rs.
+    #[test]
+    fn no_module_writes_environment_variables() {
+        // Built from pieces so this file does not match its own search.
+        let writers = [concat!("set", "_var("), concat!("remove", "_var(")];
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir(it_dir()).expect("read tests/it") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read test file");
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if writers.iter().any(|w| code.contains(w)) {
+                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "env writes in tests/it (move them to tests/process_env.rs): {offenders:?}"
+        );
+    }
+}
