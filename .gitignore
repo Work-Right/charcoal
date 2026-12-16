@@ -5,6 +5,13 @@
 .env
 .env.*
 !.env.example
+# Test-only environment for the pre-push hook (see scripts/install-hooks.sh).
+.hookenv
+# Cloudflare Workers local secrets (cf dev / wrangler dev). Here, not in
+# .gitignore.local, because that file is per-clone: a fresh clone would
+# otherwise not ignore them and could commit a secret.
+.dev.vars*
+!.dev.vars.example
 
 # ── Per-project ignore extensions ──────────────────────────────────
 # `.gitignore.local` is the extension point for project-specific ignore
@@ -20,6 +27,12 @@
 # without clobbering project-only entries. See the CLAUDE.md convention
 # block for the migration pattern.
 .gitignore.local
+
+# ── Impeccable (per-project state) ─────────────────────────────────
+# .impeccable/config.json (from `impeccable hooks on`) is committed.
+# These two are per-person: hook consent, and the hook's cache.
+.impeccable/config.local.json
+.impeccable/hook.cache.json
 
 # ── macOS ──────────────────────────────────────────────────────────
 .DS_Store
@@ -84,6 +97,10 @@ logs/
 
 # ── Claude Code per-clone state ────────────────────────────────────
 .claude/settings.local.json
+
+# ── Cloudflare cf CLI local cache ──────────────────────────────────
+# `cf` writes account details here on first use.
+.cloudflare/
 
 # ── Deciduous local state ──────────────────────────────────────────
 # Everything under .deciduous/ is local ephemeral state (the DB is

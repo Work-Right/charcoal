@@ -15047,6 +15047,28 @@
       "created_at": "2026-12-16T12:00:36.506032-08:00",
       "updated_at": "2026-12-16T12:00:36.506032-08:00",
       "metadata_json": "{\"branch\":\"sesh/consolidate-integration-tests\",\"commit\":\"d2404a6\",\"confidence\":85}"
+    },
+    {
+      "id": 1378,
+      "change_id": "52e82cfb-fd5f-43a6-814f-d68629fda885",
+      "node_type": "action",
+      "title": "Review fixes: env-writing tests moved to tests/process_env.rs, layout guard tests, max_wait bound 1s->10s",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-16T12:10:08.445559-08:00",
+      "updated_at": "2026-12-16T12:10:08.445559-08:00",
+      "metadata_json": "{\"branch\":\"sesh/consolidate-integration-tests\",\"commit\":\"ea14f48\",\"confidence\":85}"
+    },
+    {
+      "id": 1379,
+      "change_id": "bbed0331-a0b8-4666-af69-462bd24cddda",
+      "node_type": "outcome",
+      "title": "Final: 6 test binaries, clean target 2.0G (was 4.4G); web 1380 pass/3 ign/0 skip (=baseline + 2 guards); postgres 1050 pass x2",
+      "description": null,
+      "status": "pending",
+      "created_at": "2026-12-16T12:10:08.470311-08:00",
+      "updated_at": "2026-12-16T12:10:08.470311-08:00",
+      "metadata_json": "{\"branch\":\"sesh/consolidate-integration-tests\",\"commit\":\"016af81\",\"confidence\":95}"
     }
   ],
   "edges": [
@@ -30713,6 +30735,28 @@
       "weight": 1.0,
       "rationale": "implementation",
       "created_at": "2026-12-16T12:00:36.514470-08:00"
+    },
+    {
+      "id": 1435,
+      "from_node_id": 1373,
+      "to_node_id": 1378,
+      "from_change_id": "cbce9206-6084-43e4-a3e0-4e9064376e18",
+      "to_change_id": "52e82cfb-fd5f-43a6-814f-d68629fda885",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "code-review findings",
+      "created_at": "2026-12-16T12:10:08.454543-08:00"
+    },
+    {
+      "id": 1436,
+      "from_node_id": 1378,
+      "to_node_id": 1379,
+      "from_change_id": "52e82cfb-fd5f-43a6-814f-d68629fda885",
+      "to_change_id": "bbed0331-a0b8-4666-af69-462bd24cddda",
+      "edge_type": "leads_to",
+      "weight": 1.0,
+      "rationale": "result",
+      "created_at": "2026-12-16T12:10:08.478393-08:00"
     }
   ],
   "documents": [

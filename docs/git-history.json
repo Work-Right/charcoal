@@ -1,5 +1,21 @@
 [
   {
+    "hash": "016af81ef448e93385391c4ce1ff17560e009c07",
+    "short_hash": "016af81",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:09:51-08:00",
+    "message": "test(actions): widen the max_wait wall-clock bound to 10 s\n\nThe test checks a 429 retry is capped at 50 ms rather than sleeping\nuntil the ~30 s reset. Its 1 s bound was set when the file had a\nbinary of its own; it now shares a process with the whole suite,\nONNX inference included, and a slow-but-capped run on a small CI\nrunner could cross 1 s. 10 s still sits far below the uncapped 30 s\nwait, so the test still fails if the cap is not applied.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "ea14f483e742ba1bc3310ee827fead4020eb4918",
+    "short_hash": "ea14f48",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:09:38-08:00",
+    "message": "refactor(tests): keep env-writing tests out of the shared binary\n\nAll tests/it modules run on parallel threads of one process, so a\nstd::env::set_var there is visible to every module, and on Linux glibc\na setenv racing C code calling getenv (ONNX Runtime setup, DNS lookups)\nis undefined behaviour that can crash the whole run. Before the merge\neach writer only shared a process with its own file.\n\nThe two env-writing tests move to tests/process_env.rs, a binary of\ntheir own: the build_from_env factory tests (from unit_classifier) and\nburst_env_helpers_clamps (from unit_scan_phases). tests/it no longer\ncalls set_var or remove_var.\n\nTwo guard tests in tests/it/main.rs keep the layout honest. One fails\nwhen a tests/it/*.rs file has no `mod` line: cargo builds only what\nmain.rs declares, so a forgotten line would silently skip a whole file,\nand a name filter for it would pass with zero tests. The other fails if\nany module writes environment variables. Both were mutation-checked: a\nstray file and an injected set_var each turn the guard red.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 7
+  },
+  {
     "hash": "d2404a60905b50932bd4da79098698384109018f",
     "short_hash": "d2404a6",
     "author": "Bryan Guffey",
