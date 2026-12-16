@@ -573,12 +573,28 @@ if [ -f "$REPO_ROOT/Cargo.toml" ]; then
             grep -q '^#!\[cfg(feature = "postgres")\]' "$1"
         }
 
-        # Add `--test <name>` once.
+        # Add `--test <name>` once. Only the few binaries that must keep a
+        # process to themselves are top-level files in tests/ now; see
+        # tests/it/main.rs for why.
         TEST_ARGS=""
         add_test() {
             case " $TEST_ARGS " in
                 *" --test $1 "*) ;;
                 *) TEST_ARGS="$TEST_ARGS --test $1" ;;
+            esac
+        }
+
+        # Everything else is a module of the single `it` test binary, selected
+        # by a name filter: `unit_scoring::` matches only that module's tests.
+        # The trailing `::` stops `unit_scan` from also matching
+        # `unit_scan_phases`. IT_ALL means "run the whole binary" (main.rs, the
+        # module list, changed).
+        IT_FILTERS=""
+        IT_ALL=""
+        add_it_module() {
+            case " $IT_FILTERS " in
+                *" $1:: "*) ;;
+                *) IT_FILTERS="$IT_FILTERS $1::" ;;
             esac
         }
 
@@ -589,7 +605,7 @@ if [ -f "$REPO_ROOT/Cargo.toml" ]; then
         # (`src/main.rs` selects the backend that way). A change the triggers
         # cannot see, such as deleting the last Postgres-only section of a
         # file, is caught by CI.
-        PG_TOUCHED=$(echo "$RUST_CHANGED" | grep -E '^src/db/|^migrations/postgres/|^tests/db_postgres\.rs$|(^|/)Cargo\.(toml|lock)$' || true)
+        PG_TOUCHED=$(echo "$RUST_CHANGED" | grep -E '^src/db/|^migrations/postgres/|^tests/it/db_postgres\.rs$|(^|/)Cargo\.(toml|lock)$' || true)
         for f in $(echo "$RUST_CHANGED" | grep -E '\.rs$' || true); do
             [ -f "$REPO_ROOT/$f" ] || continue # deleted in this push
             if grep -q 'feature = "postgres"' "$REPO_ROOT/$f"; then
@@ -640,14 +656,20 @@ $f"
             fi
         fi
 
-        # 1. A changed integration-test file runs directly.
+        # 1. A changed integration-test file runs directly: a top-level file as
+        #    its own binary, a tests/it/ module through its name filter.
         PG_TESTS_CHANGED=""
-        for f in $(echo "$RUST_CHANGED" | grep -E '^tests/[^/]+\.rs$' || true); do
+        for f in $(echo "$RUST_CHANGED" | grep -E '^tests/([^/]+|it/[^/]+)\.rs$' || true); do
             [ -f "$REPO_ROOT/$f" ] || continue # deleted in this push
+            name=$(basename "$f" .rs)
             if is_postgres_test "$REPO_ROOT/$f"; then
-                PG_TESTS_CHANGED="$PG_TESTS_CHANGED $(basename "$f" .rs)"
+                PG_TESTS_CHANGED="$PG_TESTS_CHANGED $name"
             else
-                add_test "$(basename "$f" .rs)"
+                case "$f" in
+                    tests/it/main.rs) IT_ALL=1 ;;
+                    tests/it/*) add_it_module "$name" ;;
+                    *) add_test "$name" ;;
+                esac
             fi
         done
 
@@ -656,7 +678,7 @@ $f"
         #    path. `src/web/refresh.rs` → `charcoal::web::refresh`; `mod.rs`
         #    maps to its directory. A prefix can over-match a sibling (for
         #    example `…::refresh` also matches `…::refresh_scan`), which costs
-        #    an extra test binary, never a missed one.
+        #    an extra test module, never a missed one.
         SRC_CHANGED=$(echo "$RUST_CHANGED" | grep -E '^src/.+\.rs$' || true)
         if [ -n "$SRC_CHANGED" ]; then
             TEST_ARGS="--lib$TEST_ARGS"
@@ -668,11 +690,14 @@ $f"
                     lib | main) continue ;; # crate roots: covered by --lib
                 esac
                 modpath="charcoal::$(echo "$mod" | sed 's#/#::#g')"
-                for t in "$REPO_ROOT"/tests/*.rs; do
+                for t in "$REPO_ROOT"/tests/*.rs "$REPO_ROOT"/tests/it/*.rs; do
                     [ -f "$t" ] || continue
                     is_postgres_test "$t" && continue
                     if grep -qF "$modpath" "$t"; then
-                        add_test "$(basename "$t" .rs)"
+                        case "$t" in
+                            "$REPO_ROOT"/tests/it/*) add_it_module "$(basename "$t" .rs)" ;;
+                            *) add_test "$(basename "$t" .rs)" ;;
+                        esac
                     fi
                 done
             done
@@ -694,11 +719,15 @@ $f"
             export CHARCOAL_MODEL_DIR="$REPO_ROOT/models"
         fi
 
+        # `--features web` rather than the default: web is where most of the
+        # code lives, and the default build does not compile it at all, so the
+        # old run-everything default gave web changes no local coverage. Every
+        # non-Postgres test binary compiles under web.
+        #
+        # Two separate runs because a name filter applies to EVERY target in
+        # one `cargo test`: passing `unit_scoring::` alongside `--lib` would
+        # filter the library's own unit tests down to nothing.
         if [ -n "$TEST_ARGS" ]; then
-            # `--features web` rather than the default: web is where most of
-            # the code lives, and the default build does not compile it at all,
-            # so the old run-everything default gave web changes no local
-            # coverage. Every non-Postgres test binary compiles under web.
             # shellcheck disable=SC2086 # TEST_ARGS is deliberately word-split
             if ! run_gate "cargo test (affected: ${TEST_ARGS# })" cargo test --features web $TEST_ARGS --quiet; then
                 echo ""
@@ -706,7 +735,20 @@ $f"
                 echo ""
                 exit 1
             fi
-        else
+        fi
+        if [ -n "$IT_ALL" ]; then
+            IT_FILTERS=""
+        fi
+        if [ -n "$IT_ALL$IT_FILTERS" ]; then
+            # shellcheck disable=SC2086 # IT_FILTERS is deliberately word-split
+            if ! run_gate "cargo test (it:${IT_FILTERS:- all modules})" cargo test --features web --test it --quiet -- $IT_FILTERS; then
+                echo ""
+                echo "❌ Tests failed. Fix them before pushing."
+                echo ""
+                exit 1
+            fi
+        fi
+        if [ -z "$TEST_ARGS$IT_ALL$IT_FILTERS" ]; then
             echo "⏭️  Pre-push: no local tests to run (dependency, migration or Postgres-only changes) — the full suite runs in CI"
         fi
 
