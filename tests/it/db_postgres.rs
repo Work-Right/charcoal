@@ -2591,6 +2591,11 @@ async fn test_pg_eta_median_is_not_read_from_the_queue_row() {
 /// retired together, and the delete touches exactly one key.
 #[tokio::test]
 async fn test_pg_finish_full_scan_state_is_one_transaction() {
+    // This test inserts a RUNNING scan_queue row, and the admission tests
+    // count running rows table-wide against their cap. Without the group
+    // lock the row can land mid-way through
+    // `test_pg_claim_respects_the_concurrency_cap` and refuse its second claim.
+    let _guard = scan_queue_test_lock().lock().await;
     const U: &str = "did:plc:pgtest_fullstate00000";
     const CARRIED: &str = "full_carried_completion";
     let Some(url) = database_url() else {
@@ -2657,6 +2662,11 @@ async fn test_pg_finish_full_scan_state_is_one_transaction() {
 /// three independent writes.
 #[tokio::test]
 async fn test_pg_a_failure_inside_finish_full_scan_state_rolls_back_every_write() {
+    // This test inserts a RUNNING scan_queue row, and the admission tests
+    // count running rows table-wide against their cap. Without the group
+    // lock the row can land mid-way through
+    // `test_pg_claim_respects_the_concurrency_cap` and refuse its second claim.
+    let _guard = scan_queue_test_lock().lock().await;
     const U: &str = "did:plc:pgtest_fullstate_rb00";
     const CARRIED: &str = "full_carried_completion";
     let Some(url) = database_url() else {
