@@ -146,7 +146,7 @@ impl ZentropiClient {
 
     /// [`ZentropiClient::new`] with the endpoint injected.
     ///
-    /// `pub` rather than `#[cfg(test)]`: `tests/unit_classifier.rs` is a
+    /// `pub` rather than `#[cfg(test)]`: `tests/it/unit_classifier.rs` is a
     /// separate crate and cannot see a test-only constructor, and the property
     /// it checks — advertised policy == written policy, on a cache miss and on
     /// a cache hit — needs a real request/response round trip.

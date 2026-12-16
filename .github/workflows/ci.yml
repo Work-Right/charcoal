@@ -76,7 +76,7 @@ jobs:
       - name: Clippy (web + postgres)
         run: cargo clippy --all-targets --features web,postgres
 
-      # The ONNX regression tests (tests/unit_toxicity_token_limit.rs, #220) are
+      # The ONNX regression tests (tests/it/unit_toxicity_token_limit.rs, #220) are
       # model-gated and SKIP when the model files are absent. Without this the
       # suite goes green in CI while never exercising the path at all — a
       # regression test that cannot fail protects nothing.
@@ -197,7 +197,7 @@ jobs:
       # database the tables already exist, so this never showed; on CI's empty
       # one those tests race the ones that connect first and fail with
       # `relation "…" does not exist` (#376). Migrating here removes the race
-      # for every branch without touching tests/db_postgres.rs.
+      # for every branch without touching tests/it/db_postgres.rs.
       - name: Apply migrations to the test database
         run: cargo run --features postgres -- init
         env:

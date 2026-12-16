@@ -531,7 +531,7 @@ pub struct ScanReport {
 /// `pub`, like `run_under_slot`, for the same reason: the V3-02 property —
 /// the cooldown reads THIS marker and never the queue row's `done` status —
 /// is only observable by composing this with the real slot lifecycle and the
-/// real handler, which lives in `tests/web_scan_queue.rs`.
+/// real handler, which lives in `tests/it/web_scan_queue.rs`.
 pub async fn record_full_scan_completion(
     db: &dyn Database,
     user_did: &str,
@@ -3122,7 +3122,7 @@ mod rate_limit_persistence_tests {
     }
 
     /// Collects every event's rendered field set, keyed by field name. Mirrors
-    /// the `DbWriteSpans` layer in `tests/unit_actions_runner.rs` — same
+    /// the `DbWriteSpans` layer in `tests/it/unit_actions_runner.rs` — same
     /// callsite-interest-caching quirk applies (see the comment on
     /// `try_init()` below), so the pattern is copied rather than reinvented.
     #[derive(Clone, Default)]
