@@ -715,7 +715,7 @@ mod tests {
     }
 
     /// #222 — the test this replaces (`extract_langs_strips_region_and_lowercases`
-    /// in tests/unit_language.rs) never called `extract_langs`; it fed
+    /// in tests/it/unit_language.rs) never called `extract_langs`; it fed
     /// `assess_language` an already-normalized "en" tag, so the normalization
     /// logic itself had no regression coverage. This exercises `extract_langs`
     /// directly against region-tagged, mixed-case input straight from the

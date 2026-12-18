@@ -3673,7 +3673,7 @@ mod tests {
     //
     // A reviewer hand-verified these behaviors against the SQLite backend by
     // executing the statements directly and found no divergence from
-    // Postgres (which has coverage in tests/db_postgres.rs). These tests
+    // Postgres (which has coverage in tests/it/db_postgres.rs). These tests
     // close the regression gap: nothing previously caught this backend
     // drifting from that behavior.
 
@@ -4057,7 +4057,7 @@ mod tests {
     /// batches the truncating version answers 180 and the correct one 181,
     /// which is exactly how the divergence reaches a user.
     ///
-    /// `tests/db_postgres.rs::test_pg_eta_matches_sqlite_for_fractional_durations`
+    /// `tests/it/db_postgres.rs::test_pg_eta_matches_sqlite_for_fractional_durations`
     /// is the other half of this — it asserts the two backends agree on the
     /// same history rather than asserting this side in isolation.
     #[test]

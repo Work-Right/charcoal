@@ -23,7 +23,7 @@ fn database_url() -> Option<String> {
         .ok()
         .filter(|u| u.starts_with("postgres://"));
     if url.is_none() && std::env::var("CI").is_ok() {
-        panic!("DATABASE_URL is required in CI for tests/db_postgres.rs");
+        panic!("DATABASE_URL is required in CI for tests/it/db_postgres.rs");
     }
     url
 }
@@ -37,7 +37,7 @@ fn migrations_database_url() -> Option<String> {
         .ok()
         .filter(|u| u.starts_with("postgres://"));
     if url.is_none() && std::env::var("CI").is_ok() {
-        panic!("DATABASE_URL_MIGRATIONS is required in CI for tests/db_postgres.rs");
+        panic!("DATABASE_URL_MIGRATIONS is required in CI for tests/it/db_postgres.rs");
     }
     url
 }
@@ -2226,7 +2226,7 @@ async fn test_pg_scan_queue_breaks_enqueued_at_ties_by_user_did() {
 
 // ── #344: scan_queue.kind, the full-request obligation, the handover ────────
 //
-// Postgres twins of `tests/unit_scan_kind.rs`. They share the scan_queue
+// Postgres twins of `tests/it/unit_scan_kind.rs`. They share the scan_queue
 // fixture prefix, lock and wholesale reset used by the #257 tests above rather
 // than a prefix of their own: cap, position and median are whole-table
 // figures, so one row left behind by a panicking test breaks every later one.
@@ -2591,6 +2591,11 @@ async fn test_pg_eta_median_is_not_read_from_the_queue_row() {
 /// retired together, and the delete touches exactly one key.
 #[tokio::test]
 async fn test_pg_finish_full_scan_state_is_one_transaction() {
+    // This test inserts a RUNNING scan_queue row, and the admission tests
+    // count running rows table-wide against their cap. Without the group
+    // lock the row can land mid-way through
+    // `test_pg_claim_respects_the_concurrency_cap` and refuse its second claim.
+    let _guard = scan_queue_test_lock().lock().await;
     const U: &str = "did:plc:pgtest_fullstate00000";
     const CARRIED: &str = "full_carried_completion";
     let Some(url) = database_url() else {
@@ -2657,6 +2662,11 @@ async fn test_pg_finish_full_scan_state_is_one_transaction() {
 /// three independent writes.
 #[tokio::test]
 async fn test_pg_a_failure_inside_finish_full_scan_state_rolls_back_every_write() {
+    // This test inserts a RUNNING scan_queue row, and the admission tests
+    // count running rows table-wide against their cap. Without the group
+    // lock the row can land mid-way through
+    // `test_pg_claim_respects_the_concurrency_cap` and refuse its second claim.
+    let _guard = scan_queue_test_lock().lock().await;
     const U: &str = "did:plc:pgtest_fullstate_rb00";
     const CARRIED: &str = "full_carried_completion";
     let Some(url) = database_url() else {
@@ -2748,7 +2758,7 @@ async fn delete_access_request(url: &str, did: &str) {
         .unwrap();
 }
 
-/// Postgres side of `tests/unit_access.rs` — same state machine, same
+/// Postgres side of `tests/it/unit_access.rs` — same state machine, same
 /// assertions, against `PgDatabase` instead of `SqliteDatabase`.
 #[tokio::test]
 async fn test_pg_access_requests_state_machine_parity() {
@@ -2842,7 +2852,7 @@ fn pg_session_row(did: &str, updated_at: &str) -> charcoal::db::traits::OauthSes
     }
 }
 
-/// Postgres side of `tests/unit_actions_db.rs` oauth_sessions tests.
+/// Postgres side of `tests/it/unit_actions_db.rs` oauth_sessions tests.
 #[tokio::test]
 async fn test_pg_oauth_session_parity() {
     const OAUTH_DID: &str = "did:plc:pgactionsoauth0000000000";
@@ -2920,7 +2930,7 @@ async fn test_pg_oauth_session_parity() {
     delete_actions_rows(&url, OAUTH_DID).await;
 }
 
-/// Postgres side of the action_batches/actions tests in tests/unit_actions_db.rs.
+/// Postgres side of the action_batches/actions tests in tests/it/unit_actions_db.rs.
 #[tokio::test]
 async fn test_pg_action_batches_parity() {
     const BATCHES_DID: &str = "did:plc:pgactionsbatches00000000";
@@ -3065,7 +3075,7 @@ async fn test_pg_action_batches_parity() {
 }
 
 /// Postgres side of `undo_rows_point_at_originals` in
-/// tests/unit_actions_db.rs: an undo row's `undo_of` must point back at the
+/// tests/it/unit_actions_db.rs: an undo row's `undo_of` must point back at the
 /// original action's id, surviving the round trip through `create_action_batch`.
 #[tokio::test]
 async fn test_pg_undo_rows_point_at_originals() {
@@ -3105,7 +3115,7 @@ async fn test_pg_undo_rows_point_at_originals() {
 }
 
 /// Postgres side of `listing_and_active_and_unfinished` in
-/// tests/unit_actions_db.rs. `list_unfinished_batches` is a GLOBAL query (no
+/// tests/it/unit_actions_db.rs. `list_unfinished_batches` is a GLOBAL query (no
 /// user_did filter), unlike everything else this test checks — so unlike the
 /// SQLite version, which runs against a fresh in-memory database and can
 /// compare the returned Vec for exact equality outright, this test filters
@@ -3202,7 +3212,7 @@ async fn test_pg_listing_and_active_and_unfinished() {
 }
 
 /// Postgres side of the score-snapshot + cascade test in
-/// tests/unit_actions_db.rs (score_snapshots_and_cascade).
+/// tests/it/unit_actions_db.rs (score_snapshots_and_cascade).
 #[tokio::test]
 async fn test_pg_action_score_snapshots_and_cascade() {
     const CASCADE_DID: &str = "did:plc:pgactionscascade0000000";
@@ -3472,7 +3482,7 @@ async fn test_pg_migration_v16_upgrades_from_v15() {
     assert_eq!(versions, 1);
 }
 
-/// Parity with tests/unit_feed_cache.rs against Postgres.
+/// Parity with tests/it/unit_feed_cache.rs against Postgres.
 #[tokio::test]
 async fn test_pg_shared_cache_round_trips() {
     let _guard = cache_test_lock().lock().await;
@@ -3561,7 +3571,7 @@ async fn test_pg_shared_cache_round_trips() {
         .is_empty());
 }
 
-/// Retention parity with tests/unit_feed_cache.rs (#343 / PR #118 review):
+/// Retention parity with tests/it/unit_feed_cache.rs (#343 / PR #118 review):
 /// each cutoff applies to its own tables, and only rows past it go.
 #[tokio::test]
 async fn test_pg_evict_stale_cache() {
@@ -5878,7 +5888,7 @@ async fn test_pg_list_refresh_candidates_selects_high_and_elevated_expiring_or_o
 }
 
 /// #344 Task 7 Postgres twin of `negative_horizon_narrows_the_candidate_set`
-/// (`tests/unit_refresh_candidates.rs`), seeded with the same four rows so
+/// (`tests/it/unit_refresh_candidates.rs`), seeded with the same four rows so
 /// the two backends can be compared directly. Postgres always narrowed
 /// correctly (`make_interval(days => -1)`); SQLite used to fail open and
 /// return every High/Elevated row, so this test is what the SQLite fix is

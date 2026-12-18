@@ -1,4 +1,4 @@
-// tests/unit_discovery.rs
+// tests/it/unit_discovery.rs
 //
 // Tests for topic-first discovery pipeline.
 

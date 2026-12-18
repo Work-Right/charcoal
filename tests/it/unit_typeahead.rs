@@ -7,7 +7,7 @@
 //!
 //! Time is injected rather than slept so the limiter tests are deterministic.
 //!
-//! Run: cargo test --features web --test unit_typeahead
+//! Run: cargo test --features web --test it unit_typeahead::
 
 #[cfg(feature = "web")]
 mod typeahead_tests {

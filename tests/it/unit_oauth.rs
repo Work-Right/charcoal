@@ -1,10 +1,10 @@
-// tests/unit_oauth.rs
+// tests/it/unit_oauth.rs
 // Unit tests for DID-aware session tokens and the DID gate check.
 //
 // These tests drive the changes to src/web/auth.rs.
 // They MUST FAIL (compile error) until Task 3 is complete.
 //
-// Run: cargo test --features web --test unit_oauth
+// Run: cargo test --features web --test it unit_oauth::
 
 #[cfg(feature = "web")]
 mod token_tests {

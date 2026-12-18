@@ -328,7 +328,7 @@ impl ScanCostMeter {
     ///
     /// Kept `pub` (not `#[cfg(test)]`) because integration tests in `tests/`
     /// link the lib *without* `cfg(test)` and exercise this seam
-    /// (`tests/unit_classifier.rs`); gating it on `cfg(test)` would make it
+    /// (`tests/it/unit_classifier.rs`); gating it on `cfg(test)` would make it
     /// invisible to them. `#[doc(hidden)]` keeps it out of the public docs.
     #[doc(hidden)]
     pub fn force_worker_seconds(&self, secs: f64) {

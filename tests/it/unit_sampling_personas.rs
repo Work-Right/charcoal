@@ -1,4 +1,4 @@
-// tests/unit_sampling_personas.rs
+// tests/it/unit_sampling_personas.rs
 //
 // Persona-based composition tests for the new sampling and scoring pipeline.
 // These test the scenarios described in the design doc.

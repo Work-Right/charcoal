@@ -131,9 +131,22 @@ This is a Rust project. Follow idiomatic Rust patterns:
 
 ### Testing
 
-Tests live in `tests/` (see the filenames — they're named by area) plus inline
-`#[cfg(test)]` modules. `cargo test` runs unit, doc, and integration tests; use
-`cargo test --all-targets` in CI so benches and examples also compile.
+Tests live in `tests/it/` (see the filenames — they're named by area) plus
+inline `#[cfg(test)]` modules. `cargo test` runs unit, doc, and integration
+tests; use `cargo test --all-targets` in CI so benches and examples also compile.
+
+**The integration tests are ONE test binary, `it`** (`tests/it/main.rs` lists
+every file as a module). Each top-level `tests/*.rs` file used to be its own
+binary that linked the whole crate, which grew `target/` past 180 GB. Run one
+area with a module filter: `cargo test --features web --test it unit_scoring::`
+(the trailing `::` stops `unit_scan` matching `unit_scan_phases`). A new test
+file goes in `tests/it/` plus a `mod` line in `main.rs`. Two files stay at the
+top of `tests/` because each needs a process to itself:
+`onnx_memory_release.rs` measures its own process's memory, and
+`process_env.rs` holds every test that writes environment variables (in the
+shared binary such a write leaks into every module, and on Linux it can crash
+the run). Guard tests in `tests/it/main.rs` fail if a file is missing its `mod`
+line or a module writes env vars.
 
 #### Testing rules
 
@@ -195,7 +208,7 @@ reports skips that do not exist. Match the `SKIP:` sentinel exactly.
 
 To run OAuth tests (requires `--features web`):
 ```
-cargo test --features web --test unit_oauth --test web_oauth
+cargo test --features web --test it -- unit_oauth:: web_oauth::
 ```
 
 To run PostgreSQL integration tests against a live instance:

@@ -1,5 +1,125 @@
 [
   {
+    "hash": "016af81ef448e93385391c4ce1ff17560e009c07",
+    "short_hash": "016af81",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:09:51-08:00",
+    "message": "test(actions): widen the max_wait wall-clock bound to 10 s\n\nThe test checks a 429 retry is capped at 50 ms rather than sleeping\nuntil the ~30 s reset. Its 1 s bound was set when the file had a\nbinary of its own; it now shares a process with the whole suite,\nONNX inference included, and a slow-but-capped run on a small CI\nrunner could cross 1 s. 10 s still sits far below the uncapped 30 s\nwait, so the test still fails if the cap is not applied.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "ea14f483e742ba1bc3310ee827fead4020eb4918",
+    "short_hash": "ea14f48",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:09:38-08:00",
+    "message": "refactor(tests): keep env-writing tests out of the shared binary\n\nAll tests/it modules run on parallel threads of one process, so a\nstd::env::set_var there is visible to every module, and on Linux glibc\na setenv racing C code calling getenv (ONNX Runtime setup, DNS lookups)\nis undefined behaviour that can crash the whole run. Before the merge\neach writer only shared a process with its own file.\n\nThe two env-writing tests move to tests/process_env.rs, a binary of\ntheir own: the build_from_env factory tests (from unit_classifier) and\nburst_env_helpers_clamps (from unit_scan_phases). tests/it no longer\ncalls set_var or remove_var.\n\nTwo guard tests in tests/it/main.rs keep the layout honest. One fails\nwhen a tests/it/*.rs file has no `mod` line: cargo builds only what\nmain.rs declares, so a forgotten line would silently skip a whole file,\nand a name filter for it would pass with zero tests. The other fails if\nany module writes environment variables. Both were mutation-checked: a\nstray file and an injected set_var each turn the guard red.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 7
+  },
+  {
+    "hash": "d2404a60905b50932bd4da79098698384109018f",
+    "short_hash": "d2404a6",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T12:00:05-08:00",
+    "message": "chore(hooks): select tests/it modules in the pre-push gate\n\nThe integration tests are now modules of one `it` binary, so the\nchanged-file -> `--test <file>` mapping found nothing to run. A changed\ntests/it/<mod>.rs, or a changed src/ module a test file names, now adds\na `<mod>::` name filter for `cargo test --test it`; tests/it/main.rs\nruns the whole binary; top-level tests/*.rs files keep `--test`.\n\nThe `it` run is separate from the `--lib` run because a name filter\napplies to every target in one cargo test, and would filter the\nlibrary unit tests down to nothing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "30fd61b3bc44cb8263532f93bff3f55ef4781952",
+    "short_hash": "30fd61b",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T11:59:52-08:00",
+    "message": "fix(tests): hold the scan_queue lock in the finish_full_scan_state tests\n\nBoth tests insert a RUNNING scan_queue row, and the admission tests\ncount running rows across the whole table against their cap. Neither\nheld scan_queue_test_lock, so the row could land between two claims\nin test_pg_claim_respects_the_concurrency_cap and refuse its second\nclaim (\"FIFO: the second-oldest row must be claimed second\", left:\nNone). Seen once in four full Postgres runs locally. The race predates\nthe tests/it move: all of these were already in the same binary.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "cbefc6811641d251bdf32206c65277112ce42d73",
+    "short_hash": "cbefc68",
+    "author": "Bryan Guffey",
+    "date": "2026-12-16T11:59:27-08:00",
+    "message": "refactor(tests): build the integration tests as one test binary\n\nCargo compiles every top-level file in tests/ as its own executable,\nand each one statically links the whole charcoal crate and all its\ndependencies. With 66 files that meant 66 near-identical binaries and\n66 link steps per test build, the main reason target/ grew past 180 GB.\n\nThe 65 files now live in tests/it/ as modules of one `it` binary\n(tests/it/main.rs lists them). Module names match the old file names,\nso a test formerly `unit_scoring::foo` in binary unit_scoring is now\n`unit_scoring::foo` in binary it, and the per-file feature gates\n(`#![cfg(feature = \"web\")]` etc.) keep working as module attributes.\n\ntests/onnx_memory_release.rs stays a separate binary on purpose: it\nasserts on its own process RSS from /proc, which other tests allocating\nin parallel would move.\n\nMeasured on a clean target/ with `cargo test --features web\n--all-targets --no-run`: 4.4 GB -> 2.0 GB (deps 3.6 GB -> 1.3 GB,\n6073 -> 2108 files). The same 1381 tests run before and after, with\nidentical names and outcomes (1378 pass, 3 ignored, 0 model skips).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 133
+  },
+  {
+    "hash": "5b379fde5f3c4b05d14a6911ded0bc8d98c963d4",
+    "short_hash": "5b379fd",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:47:13-08:00",
+    "message": "refactor(CHAR-407): rename the Claude provenance tag to claude-flagged\n\nThe export includes medium-confidence flags, so\nclaude-filtered-high-confidence mislabelled the data. The caveat keys on\nthe CLAUDE_FILTERED constant, so it still appears for the new tag.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 8
+  },
+  {
+    "hash": "2767d64651fd96b664b571a435351a357ac2b40d",
+    "short_hash": "2767d64",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T15:45:17-08:00",
+    "message": "feat(CHAR-407): import kind, borderline and Claude category/confidence\n\nThe Claude Desktop export now has kind, borderline labels and the\nassistant category and confidence.\n\n- kind (post|reply|quote) is required. Content is built as the scan\n  pipeline builds it: a reply in the [Parent post]/[Reply] envelope, a post\n  or quote as its own text. Production has no quote envelope, so a\n  quote parent_text (the quoted post) is dropped: never stored or sent.\n- label accepts borderline. It is a third value in labels.jsonl only;\n  the in-memory Truth stays binary and loaders route borderline posts to\n  CurrentLabels.borderline, so no accuracy figure or McNemar test can\n  count one as clean. They are sent in labelled-only runs, never offered\n  for labelling again, and get their own BORDERLINE flag-rate section.\n- claude_category (scrubbed) and claude_confidence are stored, never\n  mapped to reason families; the report splits holdout results by\n  confidence, category and kind. The caveat now says every clean post is\n  a Claude false positive and every toxic post Claude-confirmed.\n\nCode review fixes: a re-import with corrected metadata writes a new\nrow instead of reporting unchanged; an already-labelled post keeps its\nsource on re-import and on merge (no promotion into, or demotion out\nof, the headline); seeds stay seeds in the import summary; merge\nrefuses to overwrite a borderline label and carries the post metadata\nforward; appends survive a file with no trailing newline.\n\nProperty tests for every rule, fuzz target and seeds updated (592k runs,\nno crash), mutation-tested on the diff with every survivor killed or\nshown equivalent.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 21
+  },
+  {
+    "hash": "32a0ae73cad191e0484e81d68097e75d931e9d43",
+    "short_hash": "32a0ae7",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:39:46-08:00",
+    "message": "test(CHAR-407): pin the Claude Desktop export layout\n\nid,parent_text,text,label,reasons,claude_said with no note column, reasons\nas one quoted field and claude_said sometimes blank imports cleanly; the\nexport's placeholders (@user, [link], [did]) are never touched by the\nbackstop scrub (property test), so they are not counted as changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "a2a0c7052c17908929104801cf045e9aa4178fef",
+    "short_hash": "a2a0c70",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:27:11-08:00",
+    "message": "test(CHAR-407): kill provenance-report mutation survivors\n\nOVERRULED block counts, the none case, per-model rate lines, and the\nlabel-meta loader's missing-file vs read-error split are now asserted.\nTargeted cargo-mutants: 20/20 caught. Only main -> Ok(()) survives\n(CLI wiring, outside lib tests).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 4
+  },
+  {
+    "hash": "559495435bb3cb1461deb295fac786670e3dc148",
+    "short_hash": "5594954",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T14:03:51-08:00",
+    "message": "feat(CHAR-407): label provenance, claude_said and the overruled report\n\nBryan's 600+ labels were pre-filtered by Claude (only its high-confidence\nposts were shown to him; he confirmed or overruled each). Decided by the\ncoordinating session (reversible):\n\n- import --all-holdout counts every imported label in the scored holdout\n  (Claude is not a compared model, so this is not the disagreement-picked\n  bias the diagnostic section guards against); explicit, not a default\n- import --provenance <tag> stores the tag on every label; the report prints\n  a CAVEAT block whenever tagged labels are scored (easy cases, gaps\n  compressed, no borderline posts, anchored on the suggestion)\n- optional claude_said column; the report's OVERRULED section scores every\n  model on holdout posts where the human corrected the assistant, with\n  counts and Wilson intervals\n- relabels through label --merge carry no provenance (a human answer)\n\nProperty tests for parsing, overrule counting, holdout under --all-holdout,\ntag validation and the exact per-model overruled scoring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 10
+  },
+  {
+    "hash": "c5e49ca5076bf8c9dabc98d5e9756be010a03f79",
+    "short_hash": "c5e49ca",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:56:59-08:00",
+    "message": "test(CHAR-407): kill importer mutation survivors\n\nScrub count covers parent and note, re-import with new reasons appends a\nlabel rather than refusing, and holdout counts per class are exact.\ncargo-mutants on import.rs: all viable mutants caught.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "08dda47bb99a51e2c1944ca8c5b9bbe028c81ed4",
+    "short_hash": "08dda47",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:28:19-08:00",
+    "message": "test(CHAR-407): kill second-round mutation survivors\n\n- true-up test now has prior spend, so reserved = spent - before is checked\n- token estimate pinned to exactly bytes + 64 (bound, not inflated)\n- meter admits spend up to (not past) the cap: free requests pass a $0 cap\n- unreachable NaN branch in admit removed (cap and price are cleaned)\n\nRemaining survivors, justified: main -> Ok(()) (CLI wiring, not in lib\ntests; the guard it calls is property-tested and was shown live) and\ntrue_up > vs >= (adding 0.0 is a no-op; equivalent).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 5
+  },
+  {
+    "hash": "2ea06245f6ecdd5b3e720b876d909c7f259a09af",
+    "short_hash": "2ea0624",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T13:08:27-08:00",
+    "message": "docs(CHAR-407): changelog describes the Parasail System One path\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 1
+  },
+  {
+    "hash": "e89637653567f64584df70cd8f6f488c02b2d4cb",
+    "short_hash": "e896376",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:47:13-08:00",
+    "message": "fix(CHAR-407): code-review findings\n\n- run refuses s1-* models without --labelled-only, so the Parasail\n  approval (labelled posts only) is enforced in code, not just the README\n- verdicts keep the backend confidence (S1: the master probability), and\n  the S1 threshold is part of its policy version, so changing the cut\n  re-judges cached verdicts\n- label --merge reports reasons ticked on an already-saved answer instead\n  of dropping them silently\n- S1 mode is looked up from its eval name (S1Mode::from_eval_name)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 9
+  },
+  {
+    "hash": "bf881eda62f35e102614b64442a708c5c28f10ef",
+    "short_hash": "bf881ed",
+    "author": "Bryan Guffey",
+    "date": "2026-12-15T12:25:58-08:00",
+    "message": "merge(CHAR-407): bring in the unmerged S1 eval design branch\n\nfeat/407-cope-b-s1-design (4841413) was reviewed but never PR'd. It holds the\nreason families, reasons on labels, the reason report and an S1 client for\nZentropi's hosted /v1/multilabel API. Merged whole rather than ported so its\nhistory and tests come along; the transport is replaced next.\n\nConflicts: KNOWN_MODELS and pricing.json gain both local-cope-b (#437) and\ns1-master/s1-bundle; local-cope-b now returns an EvalModel.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "files_changed": 0
+  },
+  {
     "hash": "e6644b004857b7e12487f0bc324f9fcdfff18c17",
     "short_hash": "e6644b0",
     "author": "Bryan Guffey",

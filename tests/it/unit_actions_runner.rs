@@ -563,8 +563,13 @@ async fn rate_limit_pauses_then_retries() {
         .unwrap();
     let started = std::time::Instant::now();
     h.runner.run_batch(id).await;
+    // Uncapped, the runner would sleep until `reset`, about 30 s away. The cap
+    // is 50 ms. 10 s sits far from both: a capped run that is slow because
+    // the whole suite (ONNX inference included) shares this process cannot
+    // reach it, and an uncapped run cannot get under it. The bound was 1 s
+    // when this file had a binary of its own.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(1),
+        started.elapsed() < std::time::Duration::from_secs(10),
         "max_wait cap not applied"
     );
     assert_eq!(

@@ -249,7 +249,7 @@ fn candidate_query_uses_the_user_score_index() {
 /// `make_interval(days => -1)` narrowed correctly, so the backends disagreed.
 /// The Postgres twin of this test is
 /// `test_pg_list_refresh_candidates_negative_horizon_narrows` in
-/// `tests/db_postgres.rs`, seeded with the same four rows.
+/// `tests/it/db_postgres.rs`, seeded with the same four rows.
 #[test]
 fn negative_horizon_narrows_the_candidate_set() {
     let conn = Connection::open_in_memory().unwrap();

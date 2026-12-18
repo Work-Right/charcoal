@@ -6,7 +6,7 @@
 // run still resumes or refuses staged work, and an unreadable skip count is a
 // distinct outcome from a zero one — have to be assertable from BOTH the
 // inline tests in `web::scan_job` and the integration tests in
-// `tests/unit_scan_phases.rs`. A `#[cfg(test)]` module in the pipeline is
+// `tests/it/unit_scan_phases.rs`. A `#[cfg(test)]` module in the pipeline is
 // invisible to the second.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

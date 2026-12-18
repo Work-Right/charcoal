@@ -2344,9 +2344,7 @@ mod burst_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use charcoal::pipeline::scan_phases::burst::{
-        burst_batch, burst_concurrency, run_burst, BurstOutcome,
-    };
+    use charcoal::pipeline::scan_phases::burst::{run_burst, BurstOutcome};
     use charcoal::toxicity::classifier::{
         ClassifierTransientError, ClassifierVerdict, ItemOutcome, ToxicityClassifier,
     };
@@ -3196,50 +3194,6 @@ mod burst_tests {
             db.count_pending_classifications(BURST_USER).await.unwrap(),
             6
         );
-    }
-
-    // ── Test: env helpers clamps and defaults ─────────────────────────────
-    //
-    // Env-var clamp tests are combined into a single test that runs all
-    // assertions sequentially. Rust tests are parallel by default and env vars
-    // are process-global, so splitting into separate tests causes races.
-    // One test body = no inter-test interference for these vars.
-    #[test]
-    fn burst_env_helpers_clamps() {
-        // Save the originals so this test stays hermetic — restore (or remove
-        // if originally unset) after the assertions.
-        let orig_concurrency = std::env::var("CHARCOAL_BURST_CONCURRENCY").ok();
-        let orig_batch = std::env::var("CHARCOAL_BURST_BATCH").ok();
-
-        // --- concurrency clamps ---
-        std::env::set_var("CHARCOAL_BURST_CONCURRENCY", "0");
-        assert_eq!(burst_concurrency(), 1, "0 → clamp to min=1");
-        std::env::set_var("CHARCOAL_BURST_CONCURRENCY", "9999");
-        assert_eq!(burst_concurrency(), 64, "9999 → clamp to max=64");
-        std::env::set_var("CHARCOAL_BURST_CONCURRENCY", "8");
-        assert_eq!(burst_concurrency(), 8, "8 → in-range, unchanged");
-        std::env::remove_var("CHARCOAL_BURST_CONCURRENCY");
-        assert_eq!(burst_concurrency(), 16, "unset → default 16");
-
-        // --- batch clamps ---
-        std::env::set_var("CHARCOAL_BURST_BATCH", "0");
-        assert_eq!(burst_batch(), 1, "0 → clamp to min=1");
-        std::env::set_var("CHARCOAL_BURST_BATCH", "99999");
-        assert_eq!(burst_batch(), 10_000, "99999 → clamp to max=10_000");
-        std::env::set_var("CHARCOAL_BURST_BATCH", "250");
-        assert_eq!(burst_batch(), 250, "250 → in-range, unchanged");
-        std::env::remove_var("CHARCOAL_BURST_BATCH");
-        assert_eq!(burst_batch(), 500, "unset → default 500");
-
-        // Restore the original environment.
-        match orig_concurrency {
-            Some(v) => std::env::set_var("CHARCOAL_BURST_CONCURRENCY", v),
-            None => std::env::remove_var("CHARCOAL_BURST_CONCURRENCY"),
-        }
-        match orig_batch {
-            Some(v) => std::env::set_var("CHARCOAL_BURST_BATCH", v),
-            None => std::env::remove_var("CHARCOAL_BURST_BATCH"),
-        }
     }
 }
 

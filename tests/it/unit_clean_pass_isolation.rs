@@ -147,5 +147,5 @@ async fn empty_input_is_a_no_op() {
 }
 
 // NOTE: the end-to-end proof that this is wired into `gather_account` lives in
-// tests/unit_scan_phases.rs, where the PostSample/fingerprint/inputs fixtures
+// tests/it/unit_scan_phases.rs, where the PostSample/fingerprint/inputs fixtures
 // already exist — see `one_poisoned_post_no_longer_costs_the_whole_account`.
