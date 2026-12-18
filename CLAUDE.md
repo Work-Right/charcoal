@@ -18,7 +18,7 @@ The MVP and all post-MVP phases are shipped and deployed. **Do not trust a
 status list in this file — it goes stale.** For what is actually true right now:
 
 - `CHANGELOG.md` — what shipped, in order, with the reasoning
-- `git log` / `chainlink issue list -s open` — current work and open issues
+- `git log` / open items in Jira project `CHAR` — current work and open issues
 - `Cargo.toml` — feature flags (`web`, `postgres`) and dependency versions
 - `src/db/schema.rs` + `migrations/postgres/` — the live schema version
 
@@ -46,11 +46,50 @@ in Rust, but I can read it and follow along when things are well-commented.
 
 ## Development workflow
 
-This project uses Chainlink (https://github.com/dollspace-gay/chainlink)
-for issue tracking, session management, and coding guardrails. At the start
-of each work session, run `chainlink session start` to load previous context.
-At the end, run `chainlink session end --notes "..."` to preserve state for
-next time. Break large tasks into Chainlink issues with subissues.
+- **Issue tracking: Jira project `CHAR`** on `makeworkbetter.atlassian.net`,
+  through the Atlassian MCP. Jira is the only tracker. Before starting work,
+  find the item (JQL) or create one. Put its key in the branch name and the
+  PR title (`CHAR-123: …`); the `Jira key` CI check fails a PR whose title has
+  none (promotion PRs `staging` → `main` and bot PRs are exempt). Move the
+  item to *In Progress* when you start. Before you stop, add a comment
+  starting `Handoff:` saying where things stand and what's next. When
+  resuming an item, read its latest `Handoff:` comment first. Cloud sessions
+  use Jira the same way. Break large work into an Epic with child items.
+  **Quote the key in JQL** — `project = "CHAR"`; bare `CHAR` is a reserved
+  JQL word and the query fails.
+- **Old `#N` references** (commits, CHANGELOG, docs, code comments) are
+  chainlink numbers from before 2026-12. They were imported one-to-one:
+  `#N` is `CHAR-N`.
+- **Git guardrails** are Claude Code permissions (`permissions.deny` in
+  `.claude/settings.json`): rebase, reset, cherry-pick, tag, branch
+  delete/rename, clean, am, apply, most ways of discarding files (`checkout .`,
+  `checkout -- <path>`, `checkout -f`, `restore .`, `restore --worktree`),
+  deleting remote branches
+  (`push --delete`), force-push in any spelling and turning the git hooks off
+  (`--no-verify`, `core.hooksPath`) are refused.
+  `git merge` is allowed. Don't work around a refusal; say so instead.
+  The rules match the START of a command, so some discarding commands still
+  get through (plain `git restore <path>`, `git checkout <ref> <path>`).
+  Treat them as blocked anyway: never discard uncommitted work.
+- **PRs.** All work goes through PRs. Feature and fix branches start from
+  `staging` and open their PR against `staging`; `staging` reaches `main`
+  through a promotion PR. Direct commits and pushes to `main` are blocked.
+- **Review before the PR.** When the work on a branch is done, run
+  `/code-review <branch>` on that branch and fix what it finds before
+  opening the PR against `staging`. Say in the PR body that it ran and what
+  you changed.
+- **AI review is PR-Agent, not CodeRabbit.** CodeRabbit is gone: don't
+  wait for it, `@coderabbitai` it, or treat old CodeRabbit comments as
+  current. The `AI review` workflows (`.github/workflows/review-*.yml`)
+  run PR-Agent on Claude, which posts one review comment per PR and
+  updates it on each non-bot push. Draft PRs are skipped: the first
+  review runs when the PR is marked ready. Dependabot PRs are skipped
+  too (they run without the API key); comment `/review` to review one.
+  A PR comment starting with
+  `/` (`/review`, `/describe`, `/improve`) re-runs it on demand, but only
+  from someone with write access and only on a same-repo branch, not a
+  fork. Its findings are input, not orders: check each one before
+  changing code.
 
 **TDD workflow.** Write/finalize the spec, produce a test-driven implementation
 plan, then implement. Always leave a handoff note at the end of planning
@@ -92,9 +131,22 @@ This is a Rust project. Follow idiomatic Rust patterns:
 
 ### Testing
 
-Tests live in `tests/` (see the filenames — they're named by area) plus inline
-`#[cfg(test)]` modules. `cargo test` runs unit, doc, and integration tests; use
-`cargo test --all-targets` in CI so benches and examples also compile.
+Tests live in `tests/it/` (see the filenames — they're named by area) plus
+inline `#[cfg(test)]` modules. `cargo test` runs unit, doc, and integration
+tests; use `cargo test --all-targets` in CI so benches and examples also compile.
+
+**The integration tests are ONE test binary, `it`** (`tests/it/main.rs` lists
+every file as a module). Each top-level `tests/*.rs` file used to be its own
+binary that linked the whole crate, which grew `target/` past 180 GB. Run one
+area with a module filter: `cargo test --features web --test it unit_scoring::`
+(the trailing `::` stops `unit_scan` matching `unit_scan_phases`). A new test
+file goes in `tests/it/` plus a `mod` line in `main.rs`. Two files stay at the
+top of `tests/` because each needs a process to itself:
+`onnx_memory_release.rs` measures its own process's memory, and
+`process_env.rs` holds every test that writes environment variables (in the
+shared binary such a write leaks into every module, and on Linux it can crash
+the run). Guard tests in `tests/it/main.rs` fail if a file is missing its `mod`
+line or a module writes env vars.
 
 #### Testing rules
 
@@ -156,7 +208,7 @@ reports skips that do not exist. Match the `SKIP:` sentinel exactly.
 
 To run OAuth tests (requires `--features web`):
 ```
-cargo test --features web --test unit_oauth --test web_oauth
+cargo test --features web --test it -- unit_oauth:: web_oauth::
 ```
 
 To run PostgreSQL integration tests against a live instance:
@@ -197,9 +249,7 @@ the role once with `createuser -s charcoal`. If the database is missing,
   crate (~30 s each with `web`), so a big file takes many minutes.
 - **Mutation testing, frontend** — Stryker, configured in
   `web/stryker.config.json`. Run it in a SUBSHELL so the persistent shell
-  never parks in `web/` (a shell parked there makes chainlink create a stray
-  `web/.chainlink/`, and the work-check hook then blocks every command until
-  a human deletes it — happened 2026-11-01):
+  never parks in `web/`, where later relative-path commands go wrong:
   ```
   (cd web && npx stryker run --mutate src/lib/changed.ts)
   ```
@@ -209,7 +259,7 @@ the role once with `createuser -s charcoal`. If the database is missing,
 ### Git hooks
 
 After cloning, run `./scripts/install-hooks.sh` to install quality gates:
-- **pre-commit**: `cargo fmt --check` only — plus the chainlink export, the
+- **pre-commit**: `cargo fmt --check` only — plus the
   deciduous sync and the database backup. It does **not** run clippy or tests,
   so committing is cheap. (This line used to claim otherwise.)
 - **pre-push**: clippy, then **only the tests this push affects** (#367):
@@ -222,6 +272,24 @@ After cloning, run `./scripts/install-hooks.sh` to install quality gates:
   hook builds the frontend once before linting.
   Preview what a push would run without running it:
   `CHARCOAL_HOOK_DRY_RUN=1 .git/hooks/pre-push origin < /dev/null`
+- **pre-merge-commit**: blocks merge commits on `main`.
+
+**Create `.hookenv` once per checkout, or pushes fail on model-gated tests.**
+Test binaries don't load `.env`, so pre-push reads its environment from
+`.hookenv` at the repo root: gitignored, one `KEY=value` per line, parsed (not
+executed). Charcoal needs one line, with an absolute path so it also works from
+worktrees:
+```
+CHARCOAL_MODEL_DIR=/absolute/path/to/charcoal/models
+```
+Sesh copies `.hookenv` into each session worktree (`.sesh/config.json` `copy`
+list). This replaced the hook's old built-in `CHARCOAL_MODEL_DIR` default (#284)
+when the hooks were synced from project-template in 2026-11.
+
+The pre-push gate above is charcoal's own (#367). The template's version runs
+the whole suite, so after any `update-project-from-template` run, re-apply the
+block marked `LOCAL EXCEPTION TO THE TEMPLATE (#367)` in
+`scripts/install-hooks.sh`.
 
 **CI is the full safety net, not the hooks.** Every pull request runs the whole
 suite. One job lints with no features, with web, and with the production web +

@@ -26,7 +26,7 @@ pub const TEST_TOKEN_KEY: &str = "00112233445566778899aabbccddeeff00112233445566
 /// fast when models are missing, and tests build the same `AppState` shape.
 /// But the ~500MB model volume must not be a precondition for running the
 /// web test suite at all, so this mirrors the `nli_files_present` skip-gate
-/// used throughout the suite (e.g. tests/unit_nli.rs, tests/web_oauth.rs):
+/// used throughout the suite (e.g. tests/it/unit_nli.rs, tests/it/web_oauth.rs):
 /// `None` when the files aren't present, rather than panicking.
 ///
 /// Cached in a `OnceLock` — dozens of tests call `build_test_app[_with_db]`,
